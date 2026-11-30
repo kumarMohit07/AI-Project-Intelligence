@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Project Intelligence & Risk Advisor</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  </head>
+  <body class="bg-slate-50/80 text-slate-900 antialiased font-sans selection:bg-brand-500 selection:text-white">
+    <div id="root"></div>
+    <script>
+      // If opened via VS Code Live Server (typically 5500) or static server outside Vite dev server,
+      // automatically route to the compiled production bundle
+      if (window.location.port && window.location.port !== '5173' && window.location.port !== '8000' && !window.location.pathname.includes('/dist/')) {
+        const basePath = window.location.pathname.replace(/\/(index\.html)?$/, '');
+        window.location.replace((basePath ? basePath : '') + '/dist/index.html');
+      }
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
