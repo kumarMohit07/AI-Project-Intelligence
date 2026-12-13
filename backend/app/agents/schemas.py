@@ -214,4 +214,6 @@ class CombinedAnalysisResponse(BaseModel):
     scope: Optional[ScopeOutput] = None
     risk: Optional[RiskOutput] = None
     blockers: Optional[BlockerOutput] = None
+    documentation: Optional[Any] = None
+    health: Optional[Any] = None
     errors: Dict[str, str] = Field(default_factory=dict)

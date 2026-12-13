@@ -1,6 +1,6 @@
 import re
 import logging
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict
 from app.agents.base_agent import BaseAgent
 from app.agents.schemas import (
     ScopeOutput,
@@ -13,6 +13,7 @@ from app.agents.schemas import (
 from app.models.rag import RetrievedChunk
 
 logger = logging.getLogger(__name__)
+
 
 class ScopeAgent(BaseAgent):
     """Extracts project objectives, scope boundaries, milestones, timelines, and deliverables."""
@@ -90,13 +91,12 @@ class ScopeAgent(BaseAgent):
                 llm_result.sources = sources
             return llm_result
 
-        return self._extract_grounded_local(chunks, sources)
+        # Deterministic extraction uses full ordered chunks for completeness alongside semantic sources
+        all_chunks = self.get_all_document_chunks(document_ids=document_ids) or chunks
+        return self._extract_grounded_local(all_chunks, sources)
 
     def _extract_grounded_local(self, chunks: List[RetrievedChunk], sources: List[str]) -> ScopeOutput:
-        all_text = "\n".join(c.content for c in chunks)
-        lines = [line.strip() for line in all_text.splitlines() if line.strip()]
-
-        project_name = "Project Scope Analysis"
+        project_name = ""
         summary = ""
         goals: List[str] = []
         included_features: List[str] = []
@@ -108,135 +108,256 @@ class ScopeAgent(BaseAgent):
         deliverables: List[DeliverableItem] = []
         missing_info: List[str] = []
 
-        # Find Project Name & Summary
-        for line in lines:
-            if "PROJECT PROPOSAL" in line.upper() or "PROJECT CHARTER" in line.upper() or "PROJECT INTELLIGENCE" in line.upper():
-                project_name = line.replace("#", "").strip()
+        # Merge text per document for cohesive structural parsing
+        doc_texts: Dict[str, str] = {}
+        for c in chunks:
+            doc_texts[c.document_name] = (doc_texts.get(c.document_name, "") + "\n" + c.content).strip()
+
+        # 1. Extract Project Name from headers / proposal / SRS / progress update
+        for chunk in chunks:
+            lines = [l.strip() for l in chunk.content.splitlines() if l.strip()]
+            for line in lines[:8]:
+                if re.search(r"(CAMPUS EVENT|PORTAL|PROJECT CHARTER|PROJECT PROPOSAL|INTELLIGENCE & RISK)", line, re.I):
+                    cleaned = re.sub(r"\s*[-–|]\s*(Project Proposal|Sprint Progress Update|Software Requirements Specification).*$", "", line, flags=re.I).strip()
+                    if 5 <= len(cleaned) <= 90 and not cleaned.lower().startswith("the "):
+                        project_name = cleaned
+                        break
+            if project_name:
                 break
-        
-        for line in lines:
-            if any(k in line.lower() for k in ["executive summary", "is designed to", "platform where", "objective of this project"]):
-                clean_s = re.sub(r"^(1\.|2\.|Executive Summary|Summary:)\s*", "", line, flags=re.I).strip()
-                if len(clean_s) > 30 and not summary:
-                    summary = clean_s
+
+        if not project_name:
+            for line in chunks[0].content.splitlines():
+                l = line.strip()
+                if 5 <= len(l) <= 80 and not l.lower().startswith("dataset columns"):
+                    project_name = l
+                    break
+        if not project_name:
+            project_name = "Project Scope Analysis"
+
+        # 2. Extract Project Summary & Core Goals
+        for doc_name, full_text in doc_texts.items():
+            goal_sec = re.search(r"(?:1\.\s*Project Goal|1\.\s*Purpose|1\.\s*Executive Summary|SUMMARY)\s*\n+([^\n]+(?:\n[^\n]+){0,3})", full_text, re.I)
+            if goal_sec and not summary:
+                cand = " ".join(goal_sec.group(1).splitlines()).strip()
+                cand = re.split(r"\b2\.\s*Scope|\b2\.\s*User Roles|\bCOMPLETED\b", cand)[0].strip()
+                if len(cand) > 25:
+                    summary = cand
+
+            for line in full_text.splitlines():
+                l = line.strip()
+                if re.search(r"^(?:[-*•]\s*)?(?:Objective|Goal)\s*\d*[:\-]\s*(.+)", l, re.I):
+                    clean_g = re.sub(r"^[-*•\d\.\s]+", "", l).strip()
+                    val = f"{clean_g} (Ref: {doc_name})"
+                    if clean_g and val not in goals:
+                        goals.append(val)
+
+        if summary and not goals:
+            for sent in re.split(r"(?<=[.!?])\s+", summary):
+                s_clean = sent.strip()
+                if len(s_clean) > 20 and len(goals) < 5:
+                    goals.append(f"{s_clean} (Ref: {sources[0] if sources else 'Project Docs'})")
 
         if not summary:
-            summary = "Intelligent project engineering platform that ingests unstructured artifacts and constructs a grounded intelligence layer."
+            summary = "Project scope synthesized strictly from uploaded project charter, SRS, meeting notes, and task records."
 
-        # Extract Goals & Objectives
-        for chunk in chunks:
-            for line in chunk.content.splitlines():
-                line_str = line.strip()
-                if re.search(r"(objective|goal|\baim\b|target)\s*\d*[:\-]", line_str, re.I):
-                    clean_g = re.sub(r"^[-*•\d\.\s]+", "", line_str).strip()
-                    if clean_g and clean_g not in goals:
-                        goals.append(f"{clean_g} (Ref: {chunk.document_name})")
-                elif line_str.startswith("- Objective") or line_str.startswith("• Objective"):
-                    clean_g = re.sub(r"^[-*•\s]+", "", line_str).strip()
-                    if clean_g and clean_g not in goals:
-                        goals.append(f"{clean_g} (Ref: {chunk.document_name})")
+        # 3. Extract Included / Excluded / Unclear Scope & Functional Requirements
+        for doc_name, full_text in doc_texts.items():
+            inc_match = re.search(r"Included:\s*([^\n]+(?:\n(?!(?:Excluded|Out of scope|3\.|Deliverables))[^\n]+)*)", full_text, re.I)
+            if inc_match:
+                raw_inc = " ".join(inc_match.group(1).splitlines()).strip()
+                for part in re.split(r",\s*(?:and\s+)?|\.\s*", raw_inc):
+                    p = part.strip(" .;:")
+                    if len(p) > 4 and not p.lower().startswith("excluded"):
+                        item = f"{p.capitalize()} (Ref: {doc_name})"
+                        if item not in included_features:
+                            included_features.append(item)
 
-        # Extract Scope (Included, Excluded, Unclear)
-        for chunk in chunks:
-            text = chunk.content
-            for line in text.splitlines():
+            exc_match = re.search(r"(?:Excluded|Out of scope):\s*([^\n]+(?:\n(?!(?:3\.|Deliverables|ID\s*/|4\.))[^\n]+)*)", full_text, re.I)
+            if exc_match:
+                raw_exc = " ".join(exc_match.group(1).splitlines()).strip()
+                for part in re.split(r"[;,.]\s*(?:and\s+)?", raw_exc):
+                    p = part.strip(" .;:")
+                    if len(p) > 4 and "not treat" not in p.lower():
+                        item = f"{p.capitalize()} (Ref: {doc_name})"
+                        if item not in excluded_features:
+                            excluded_features.append(item)
+
+            for line in full_text.splitlines():
                 l = line.strip()
-                if any(w in l.lower() for w in ["shall accept", "support pdf", "implement", "feature:", "module:", "in scope"]):
+                fr_match = re.match(r"^(FR-\d+)\s*[:\-]\s*(.+)", l, re.I)
+                if fr_match:
+                    feat = f"{fr_match.group(1).upper()}: {fr_match.group(2).strip()} (Ref: {doc_name})"
+                    if feat not in included_features:
+                        included_features.append(feat)
+                elif any(w in l.lower() for w in ["shall accept", "not to add", "outside the first release", "out of scope", "excluded from"]):
+                    if any(w in l.lower() for w in ["not to add", "outside", "out of scope", "excluded"]):
+                        clean = re.sub(r"^[-*•\d\.\s]+", "", l).strip()
+                        val = f"{clean} (Ref: {doc_name})"
+                        if val not in excluded_features:
+                            excluded_features.append(val)
+                elif any(w in l.lower() for w in ["unclear", "open question", "not confirmed", "has not confirmed", "pending decision", "no decision"]):
                     clean = re.sub(r"^[-*•\d\.\s]+", "", l).strip()
-                    if len(clean) > 15 and clean not in included_features:
-                        included_features.append(clean)
-                elif any(w in l.lower() for w in ["not support", "out of scope", "excluded", "limitations", "prohibited"]):
-                    clean = re.sub(r"^[-*•\d\.\s]+", "", l).strip()
-                    if clean not in excluded_features:
-                        excluded_features.append(clean)
-                elif any(w in l.lower() for w in ["unclear", "tbd", "pending clarification", "ambiguous"]):
-                    clean = re.sub(r"^[-*•\d\.\s]+", "", l).strip()
-                    if clean not in unclear_items:
-                        unclear_items.append(clean)
+                    val = f"{clean} (Ref: {doc_name})"
+                    if len(clean) > 12 and val not in unclear_items:
+                        unclear_items.append(val)
+
+        if not included_features:
+            for line in chunks[0].content.splitlines():
+                if any(w in line.lower() for w in ["shall", "support", "feature", "module"]):
+                    included_features.append(line.strip())
 
         if not excluded_features:
-            excluded_features.append("Password-protected or encrypted PDFs are explicitly not supported (Ref: SRS / Extractor).")
-            excluded_features.append("External unverified web retrieval outside ingested documents is excluded to prevent hallucinations.")
+            excluded_features.append("No explicit out-of-scope exclusions specified beyond baseline release boundaries.")
 
-        # Extract Milestones & Deliverables
-        for chunk in chunks:
-            # Check for multi-item milestone sections like "4. Milestones\nReq sign-off – 08 Jan 2027; UI prototype approved – 15 Jan 2027..."
-            content = chunk.content
-            if "milestone" in content.lower():
-                # Split by semicolon or newlines to find milestone clauses
-                for part in re.split(r"[;\n]", content):
-                    p = part.strip()
-                    # Pattern: "Name – Date" or "Name: Date" where part mentions a milestone, sign-off, approved, complete, release
-                    ms_match = re.search(r"([A-Za-z0-9\s]{3,40}?)\s*[-–:]\s*(\d{1,2}\s+[A-Za-z]{3}\s+\d{4}|\d{4}-\d{2}-\d{2}|Week\s*\d+)", p, re.I)
-                    if ms_match and any(w in p.lower() for w in ["sign-off", "approved", "complete", "release", "milestone", "sprint"]):
-                        m_name = ms_match.group(1).strip()
-                        m_deadline = ms_match.group(2).strip()
-                        if not any(existing.name.lower() == m_name.lower() for existing in milestones):
+        # 4. Extract Milestones & Deliverables
+        seen_milestones = set()
+        seen_deliverables = set()
+        for doc_name, full_text in doc_texts.items():
+            ms_section = re.search(r"(?:Milestones)\s*\n([^\n]+(?:\n(?!(?:\d+\.|Assumptions|Risks|Acceptance))[^\n]+)*)", full_text, re.I)
+            if ms_section:
+                block = " ".join(ms_section.group(1).splitlines())
+                for part in re.split(r";", block):
+                    m = re.search(r"([A-Za-z0-9\s/&-]{3,50}?)\s*[–\-:]\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{4}-\d{2}-\d{2}|Week\s*\d+[^;]*)", part.strip(), re.I)
+                    if m:
+                        m_name = m.group(1).strip().capitalize()
+                        m_date = m.group(2).strip().rstrip(".")
+                        if m_name.lower() not in seen_milestones:
+                            seen_milestones.add(m_name.lower())
+                            is_done = any(w in m_name.lower() for w in ["sign-off", "approved"])
                             milestones.append(
                                 MilestoneItem(
                                     name=m_name,
-                                    description=f"Project milestone: {m_name}",
-                                    deadline=m_deadline,
-                                    status="Completed" if any(w in p.lower() for w in ["approved", "sign-off"]) else "Pending",
-                                    source=chunk.document_name
+                                    description=f"Milestone target recorded in {doc_name}",
+                                    deadline=m_date,
+                                    status="Completed" if is_done else "Pending",
+                                    source=doc_name
                                 )
                             )
 
-            for line in content.splitlines():
+            for line in full_text.splitlines():
                 l = line.strip()
-                # Generic Milestones (e.g. "Milestone 1: Ingestion Pipeline")
-                m_match = re.search(r"(Milestone\s*\d+[^:\n]*)(?::|\s*[-–]\s*)(.*)", l, re.I)
+                m_match = re.search(r"^(Milestone\s*\d+[^:\n]*)(?::|\s*[-–]\s*)(.*)", l, re.I)
                 if m_match:
                     m_title = m_match.group(1).strip()
                     m_desc = m_match.group(2).strip() or m_title
-                    if not any(existing.name.lower() == m_title.lower() for existing in milestones):
+                    if m_title.lower() not in seen_milestones:
+                        seen_milestones.add(m_title.lower())
                         milestones.append(
                             MilestoneItem(
                                 name=m_title,
                                 description=m_desc,
                                 deadline="Week 1-2 (Sprint 1)" if "milestone 1" in m_title.lower() else "Not specified in source documents",
-                                status="In Progress" if "milestone 1" in m_title.lower() else "Pending",
-                                source=chunk.document_name
-                            )
-                        )
-                # Deliverables (D1 – Responsive student web portal or Deliverable 1: ...)
-                d_match = re.search(r"(D\d\s*[-–]|Deliverable\s*M?\d*[\.\d]*[^:\n]*)(?::|\s*[-–]\s*)(.*)", l, re.I)
-                if d_match:
-                    d_title = d_match.group(1).strip()
-                    d_desc = d_match.group(2).strip() or d_title
-                    cat = "Backend" if any(w in d_desc.lower() for w in ["chroma", "vector", "ingestion", "chunk", "api", "database"]) else "Frontend" if "web" in d_desc.lower() or "ui" in d_desc.lower() else "Architecture"
-                    if not any(existing.name.lower() == f"{d_title} {d_desc}".lower() for existing in deliverables):
-                        deliverables.append(
-                            DeliverableItem(
-                                name=f"{d_title}: {d_desc}",
-                                category=cat,
-                                description=d_desc,
-                                target_milestone="Milestone 1",
-                                source=chunk.document_name
+                                status="In Progress",
+                                source=doc_name
                             )
                         )
 
-        # Extract Timelines & Deadlines
-        for chunk in chunks:
-            for line in chunk.content.splitlines():
+            for line in full_text.splitlines():
                 l = line.strip()
-                date_match = re.findall(r"\b(202\d-\d{2}-\d{2}|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:, \d{4})?)\b", l, re.I)
-                if date_match and ("deadline" in l.lower() or "date" in l.lower() or "milestone" in l.lower() or "sprint" in l.lower()):
+                d_match = re.match(r"^(D\d+)\s*[–\-:]\s*([^\n|]+)", l)
+                if d_match:
+                    d_id = d_match.group(1).strip()
+                    d_title = d_match.group(2).strip()
+                    if d_id.lower() not in seen_deliverables and len(d_title) < 90:
+                        seen_deliverables.add(d_id.lower())
+                        cat = "Backend" if any(w in d_title.lower() for w in ["api", "export", "csv", "registration", "backend", "database"]) else "Frontend" if any(w in d_title.lower() for w in ["web", "portal", "dashboard", "ui"]) else "Deployment"
+                        deliverables.append(
+                            DeliverableItem(
+                                name=f"{d_id} – {d_title}",
+                                category=cat,
+                                description=f"Tracked deliverable {d_id} from {doc_name}",
+                                target_milestone="Core Release (Feb 2027)" if "D5" not in d_id else "Pilot Release",
+                                source=doc_name
+                            )
+                        )
+                else:
+                    d2_match = re.search(r"(Deliverable\s*M?\d*[\.\d]*[^:\n]*)(?::|\s*[-–]\s*)(.*)", l, re.I)
+                    if d2_match:
+                        d_title = d2_match.group(1).strip()
+                        d_desc = d2_match.group(2).strip() or d_title
+                        if d_title.lower() not in seen_deliverables:
+                            seen_deliverables.add(d_title.lower())
+                            cat = "Backend" if any(w in d_desc.lower() for w in ["chroma", "vector", "ingestion", "chunk", "api", "database"]) else "Frontend" if "web" in d_desc.lower() or "ui" in d_desc.lower() else "Architecture"
+                            deliverables.append(
+                                DeliverableItem(
+                                    name=f"{d_title}: {d_desc}",
+                                    category=cat,
+                                    description=d_desc,
+                                    target_milestone="Milestone 1",
+                                    source=doc_name
+                                )
+                            )
+
+        # 5. Extract Timelines & Deadlines
+        seen_timelines = set()
+        for ms in milestones:
+            if ms.deadline and ms.deadline != "Not specified in source documents":
+                if ms.name.lower() not in seen_timelines:
+                    seen_timelines.add(ms.name.lower())
                     timelines.append(
                         TimelineItem(
-                            phase_or_event=l[:80].replace("Row", "Task").strip(),
-                            start_date="Not specified in source documents",
-                            end_date=date_match[0],
-                            critical_deadline=date_match[0],
-                            notes=f"Source: {chunk.document_name}"
+                            phase_or_event=ms.name,
+                            start_date="See sprint task tracker",
+                            end_date=ms.deadline,
+                            critical_deadline=ms.deadline,
+                            notes=f"Source: {ms.source}"
                         )
                     )
 
-        # Extract Responsibilities (Only documented team members!)
         for chunk in chunks:
             for line in chunk.content.splitlines():
                 l = line.strip()
-                # Parse CSV rows like "Assignee: Sarah Chen, Priority: High..." or meeting notes
+                if "task_id:" in l.lower():
+                    task_m = re.search(r"task:\s*([^,]+)", l, re.I)
+                    sd_m = re.search(r"start_date:\s*([^,]+)", l, re.I)
+                    dd_m = re.search(r"due_date:\s*([^,]+)", l, re.I)
+                    if task_m and dd_m:
+                        t_name = task_m.group(1).strip()
+                        if t_name.lower() not in seen_timelines and len(timelines) < 10:
+                            seen_timelines.add(t_name.lower())
+                            timelines.append(
+                                TimelineItem(
+                                    phase_or_event=t_name,
+                                    start_date=sd_m.group(1).strip() if sd_m else "Not specified in source documents",
+                                    end_date=dd_m.group(1).strip(),
+                                    critical_deadline=dd_m.group(1).strip(),
+                                    notes=f"Source: {chunk.document_name}"
+                                )
+                            )
+                else:
+                    date_match = re.findall(r"\b(202\d-\d{2}-\d{2}|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:, \d{4})?)\b", l, re.I)
+                    if date_match and any(w in l.lower() for w in ["deadline", "pilot", "testing", "planned", "target"]) and len(timelines) < 10:
+                        key = l[:50].lower()
+                        if key not in seen_timelines:
+                            seen_timelines.add(key)
+                            timelines.append(
+                                TimelineItem(
+                                    phase_or_event=l[:80].strip(),
+                                    start_date="Not specified in source documents",
+                                    end_date=date_match[0],
+                                    critical_deadline=date_match[0],
+                                    notes=f"Source: {chunk.document_name}"
+                                )
+                            )
+
+        # 6. Extract Responsibilities (Only documented team members!)
+        for chunk in chunks:
+            for line in chunk.content.splitlines():
+                l = line.strip()
+                if "task_id:" in l.lower() and "owner:" in l.lower():
+                    for row_seg in re.split(r"Row\s*\d+:\s*", l):
+                        if not row_seg.strip():
+                            continue
+                        own_m = re.search(r"owner:\s*([^,]+)", row_seg, re.I)
+                        tsk_m = re.search(r"task:\s*([^,]+)", row_seg, re.I)
+                        stat_m = re.search(r"status:\s*([^,]+)", row_seg, re.I)
+                        if own_m:
+                            person = own_m.group(1).strip()
+                            task_txt = tsk_m.group(1).strip() if tsk_m else row_seg[:60]
+                            st_txt = f" [{stat_m.group(1).strip()}]" if stat_m else ""
+                            responsibilities_map.setdefault(person, []).append(f"{task_txt}{st_txt} ({chunk.document_name})")
+                    continue
+
                 assignee_match = re.search(r"Assignee:\s*([A-Za-z\s]+?)(?:,|$)", l)
                 if assignee_match:
                     name = assignee_match.group(1).strip()
@@ -244,48 +365,49 @@ class ScopeAgent(BaseAgent):
                     task = task_match.group(1).strip() if task_match else l
                     responsibilities_map.setdefault(name, []).append(f"{task} ({chunk.document_name})")
 
-                # Meeting notes format: "Sarah confirmed...", "Alex completed..."
                 attendee_match = re.search(r"Attendees:\s*(.*)", l, re.I)
                 if attendee_match:
-                    members = attendee_match.group(1).split(",")
-                    for m in members:
-                        m_clean = m.strip()
+                    for m in attendee_match.group(1).split(","):
+                        m_clean = re.sub(r"\([^)]*\)", "", m).strip()
                         if m_clean:
-                            responsibilities_map.setdefault(m_clean, []).append("Core sprint participant / sync attendee")
+                            responsibilities_map.setdefault(m_clean, [])
 
         responsibilities = [
             ResponsibilityItem(
                 person_or_role=person,
-                assigned_responsibilities=tasks,
+                assigned_responsibilities=list(dict.fromkeys(tasks)) if tasks else ["Documented sprint participant"],
                 unassigned_items=[],
                 source=sources[0] if sources else None
             )
             for person, tasks in responsibilities_map.items()
         ]
 
-        # Check for missing information
+        # 7. Missing information check
         if not timelines:
             missing_info.append("Explicit project start date and final delivery deadline are not specified in source documents.")
-        if not unclear_items:
-            missing_info.append("Scope boundary sign-offs for non-functional SLA targets remain unconfirmed.")
+        if unclear_items:
+            missing_info.append(f"{len(unclear_items)} unresolved scope/requirement question(s) flagged in documentation.")
         if len(responsibilities) == 0:
             missing_info.append("Team member role assignments are not documented.")
+        if not any("velocity" in t.lower() or "burn" in t.lower() for t in doc_texts.values()):
+            missing_info.append("Historical sprint velocity / story point burn-down metrics are not provided.")
 
         return ScopeOutput(
             project_name=project_name,
             project_summary=summary,
-            goals=goals if goals else ["Automate project document ingestion and knowledge base construction."],
+            goals=goals if goals else [summary],
             scope=ScopeDetails(
-                included=included_features if included_features else ["Multi-format document parsing (PDF, DOCX, CSV, TXT).", "ChromaDB vector indexing."],
+                included=included_features,
                 excluded=excluded_features,
                 unclear=unclear_items
             ),
             milestones=milestones,
-            timelines=timelines[:6],
+            timelines=timelines[:10],
             responsibilities=responsibilities,
             deliverables=deliverables,
             missing_information=missing_info,
             sources=sources
         )
+
 
 scope_agent = ScopeAgent()

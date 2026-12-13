@@ -14,6 +14,7 @@ class RetrievedChunk(BaseModel):
 
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=2, description="User's natural language question")
+    project_id: Optional[str] = Field(default=None, description="Optional project/workspace scope")
     top_k: int = Field(default=4, ge=1, le=15, description="Number of context chunks to retrieve")
     document_ids: Optional[List[str]] = Field(default=None, description="Optional filter by specific document IDs")
     similarity_threshold: Optional[float] = Field(default=0.20, description="Minimum similarity score threshold")

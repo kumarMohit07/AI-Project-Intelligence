@@ -5,12 +5,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from app.config import settings
-from app.api.endpoints import documents, rag, agents, system
+from app.api.endpoints import documents, rag, agents, system, projects, documentation, assistant
 
 app = FastAPI(
     title=settings.APP_NAME,
     description="Project intelligence and risk advisory platform powered by RAG and multi-agent architecture.",
-    version="1.0.0"
+    version="3.0.0"
 )
 
 # CORS configuration
@@ -28,6 +28,9 @@ app.include_router(documents.router, prefix="/api")
 app.include_router(rag.router, prefix="/api")
 app.include_router(agents.router, prefix="/api")
 app.include_router(system.router, prefix="/api")
+app.include_router(projects.router, prefix="/api")
+app.include_router(documentation.router, prefix="/api")
+app.include_router(assistant.router, prefix="/api")
 
 # Static frontend assets
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

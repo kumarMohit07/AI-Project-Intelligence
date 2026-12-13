@@ -28,6 +28,9 @@ class BaseAgent(ABC):
         similarity_threshold: float = 0.15
     ) -> List[RetrievedChunk]:
         """Executes multi-query semantic retrieval, deduplicating content while preserving highest similarity."""
+        if document_ids is not None and len(document_ids) == 0:
+            return []
+
         seen_texts: Dict[str, RetrievedChunk] = {}
 
         for pattern in query_patterns:
@@ -70,6 +73,43 @@ class BaseAgent(ABC):
             page_info = f" (Page {chunk.page_number})" if chunk.page_number else ""
             sources.add(f"{chunk.document_name}{page_info}")
         return sorted(list(sources))
+
+    def get_all_document_chunks(self, document_ids: Optional[List[str]] = None) -> List[RetrievedChunk]:
+        """Loads all stored chunks for the scoped document IDs in document/chunk order."""
+        from app.services.document_manager import document_manager
+        if document_ids is not None and len(document_ids) == 0:
+            return []
+        raw_chunks = document_manager.get_all_project_chunks(project_id="default", document_ids=document_ids) if document_ids is not None else []
+        if document_ids is None:
+            docs = document_manager.list_documents()
+            raw_chunks = []
+            for d in docs:
+                detail = document_manager.get_document(d.id)
+                if detail and detail.chunks:
+                    raw_chunks.extend(detail.chunks)
+        else:
+            docs = document_manager.list_documents()
+            id_set = set(document_ids)
+            raw_chunks = []
+            for d in docs:
+                if d.id in id_set:
+                    detail = document_manager.get_document(d.id)
+                    if detail and detail.chunks:
+                        raw_chunks.extend(detail.chunks)
+        return [
+            RetrievedChunk(
+                chunk_id=c.id,
+                document_id=c.document_id,
+                document_name=c.document_name,
+                source_type=c.source_type.value if hasattr(c.source_type, "value") else str(c.source_type),
+                page_number=c.page_number,
+                chunk_index=c.chunk_index,
+                content=c.content,
+                similarity_score=1.0,
+                distance=0.0,
+            )
+            for c in raw_chunks
+        ]
 
     @abstractmethod
     def analyze(self, document_ids: Optional[List[str]] = None) -> Any:

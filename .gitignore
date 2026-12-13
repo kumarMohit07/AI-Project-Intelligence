@@ -10,19 +10,30 @@ dist/
 *.egg-info/
 .eggs/
 
-# Unit test / coverage reports
+# Unit test / coverage reports & caches
 .pytest_cache/
 .coverage
 htmlcov/
+.mypy_cache/
+.ruff_cache/
+.cache/
 tests/sample_documents/
 
-# Environment files
+# Environment & credential files
 .env
 .env.*
 !.env.example
 backend/.env
 backend/.env.*
 !backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+*.pem
+*.key
+*.secret
+secrets.json
+*credentials*.json
 
 # Virtual environments
 venv/
@@ -48,9 +59,35 @@ data/metadata/*
 !data/metadata/.gitkeep
 data/agent_results/*
 !data/agent_results/.gitkeep
+data/projects/*
+!data/projects/.gitkeep
+data/documentation/*
+!data/documentation/.gitkeep
+data/health/*
+!data/health/.gitkeep
+data/conversations/*
+!data/conversations/.gitkeep
+data/agent_logs/*
+!data/agent_logs/.gitkeep
 backend/data/
 
-# OS and Editor files
+# Local Databases, Logs, Temp Files & Runtime Reports
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
+exports/
+reports/
+
+# OS, Editor & Private AI IDE Session files
 .DS_Store
 .DS_Store?
 ._*
@@ -67,3 +104,6 @@ ehthumbs.db
 .antigravity/
 .system_generated/
 .mohit/
+.agent/
+.user_uploaded/
+antigravity-brain/

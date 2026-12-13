@@ -34,7 +34,7 @@ class DocumentManager:
     def _chunks_path(self, doc_id: str) -> str:
         return os.path.join(self.metadata_dir, f"{doc_id}_chunks.json")
 
-    def save_and_process(self, file_content: bytes, original_filename: str) -> DocumentMetadata:
+    def save_and_process(self, file_content: bytes, original_filename: str, project_id: str = "default") -> DocumentMetadata:
         doc_id = str(uuid.uuid4())
         file_ext = Path(original_filename).suffix.lower()
 
@@ -54,11 +54,10 @@ class DocumentManager:
         if file_size_bytes == 0:
             raise ValueError("Uploaded file is empty (0 bytes).")
 
-        # 3. Hash calculation
+        # 3. Hash calculation (deduplicate within the same project only)
         file_hash = hashlib.sha256(file_content).hexdigest()
 
-        # Deduplicate: if an existing document has the identical hash, purge its vectors first
-        for existing in self.list_documents():
+        for existing in self.list_documents(project_id=project_id):
             if getattr(existing, "file_hash", None) == file_hash and existing.status == ProcessingStatus.COMPLETED:
                 try:
                     self.delete_document(existing.id)
@@ -84,6 +83,7 @@ class DocumentManager:
         # Initialize metadata
         metadata = DocumentMetadata(
             id=doc_id,
+            project_id=project_id or "default",
             filename=original_filename,
             stored_path=stored_path,
             file_type=file_type,
@@ -116,6 +116,8 @@ class DocumentManager:
                 document_id=doc_id,
                 document_name=original_filename
             )
+            for chunk in chunks:
+                chunk.metadata["project_id"] = project_id or "default"
             if not chunks:
                 metadata.status = ProcessingStatus.FAILED
                 metadata.error_message = "Document generated 0 text chunks."
@@ -146,7 +148,7 @@ class DocumentManager:
 
         return metadata
 
-    def list_documents(self) -> List[DocumentMetadata]:
+    def list_documents(self, project_id: Optional[str] = None) -> List[DocumentMetadata]:
         docs: List[DocumentMetadata] = []
         if not os.path.exists(self.metadata_dir):
             return docs
@@ -157,13 +159,30 @@ class DocumentManager:
                 try:
                     with open(path, "r", encoding="utf-8") as f:
                         data = json.load(f)
-                        docs.append(DocumentMetadata(**data))
+                        doc = DocumentMetadata(**data)
+                        if project_id is None or (getattr(doc, "project_id", "default") or "default") == project_id:
+                            docs.append(doc)
                 except Exception:
                     continue
 
         # Sort descending by upload timestamp
         docs.sort(key=lambda d: d.upload_timestamp, reverse=True)
         return docs
+
+    def get_project_document_ids(self, project_id: str = "default") -> List[str]:
+        return [d.id for d in self.list_documents(project_id=project_id) if d.status == ProcessingStatus.COMPLETED]
+
+    def get_all_project_chunks(self, project_id: str = "default", document_ids: Optional[List[str]] = None) -> List[DocumentChunk]:
+        docs = self.list_documents(project_id=project_id)
+        if document_ids is not None:
+            id_set = set(document_ids)
+            docs = [d for d in docs if d.id in id_set]
+        all_chunks: List[DocumentChunk] = []
+        for d in docs:
+            detail = self.get_document(d.id)
+            if detail and detail.chunks:
+                all_chunks.extend(detail.chunks)
+        return all_chunks
 
     def get_document(self, doc_id: str) -> Optional[DocumentDetailResponse]:
         meta_p = self._meta_path(doc_id)
@@ -209,7 +228,8 @@ class DocumentManager:
                 os.remove(chunks_p)
 
             # 4. Invalidate and purge agent results associated with this doc and project
-            self._purge_agent_results_for_document(doc_id)
+            doc_project_id = getattr(meta, "project_id", "default") or "default"
+            self._purge_agent_results_for_document(doc_id, project_id=doc_project_id)
 
             # 5. If no documents remain in the system, purge all remaining agent results & reset vector index
             remaining_docs = self.list_documents()
@@ -221,7 +241,7 @@ class DocumentManager:
         except Exception:
             return False
 
-    def _purge_agent_results_for_document(self, doc_id: str):
+    def _purge_agent_results_for_document(self, doc_id: str, project_id: str = "default"):
         """Purge specific document analysis cache and invalidate the overall aggregated analysis."""
         if not os.path.exists(settings.AGENT_RESULTS_DIR):
             return
@@ -233,8 +253,8 @@ class DocumentManager:
                             os.remove(os.path.join(settings.AGENT_RESULTS_DIR, fname))
                         except Exception:
                             pass
-            # Invalidate aggregated project analysis since document baseline changed
-            agg_path = os.path.join(settings.AGENT_RESULTS_DIR, "default_analysis.json")
+            safe_pid = "".join(c for c in (project_id or "default") if c.isalnum() or c in "-_")
+            agg_path = os.path.join(settings.AGENT_RESULTS_DIR, f"{safe_pid}_analysis.json")
             if os.path.exists(agg_path):
                 try:
                     os.remove(agg_path)
@@ -257,8 +277,8 @@ class DocumentManager:
         except Exception:
             pass
 
-    def get_stats(self) -> KnowledgeBaseStats:
-        docs = self.list_documents()
+    def get_stats(self, project_id: Optional[str] = None) -> KnowledgeBaseStats:
+        docs = self.list_documents(project_id=project_id)
         total_docs = len(docs)
         completed_docs = sum(1 for d in docs if d.status == ProcessingStatus.COMPLETED)
         failed_docs = sum(1 for d in docs if d.status == ProcessingStatus.FAILED)

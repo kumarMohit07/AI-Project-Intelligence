@@ -4,6 +4,7 @@ export type ProcessingStatus = 'pending' | 'extracting' | 'chunking' | 'indexing
 
 export interface DocumentMetadata {
   id: string;
+  project_id?: string;
   filename: string;
   stored_path: string;
   file_type: DocumentType;
@@ -59,6 +60,7 @@ export interface RetrievedChunk {
 
 export interface QueryRequest {
   question: string;
+  project_id?: string;
   top_k?: number;
   document_ids?: string[] | null;
   similarity_threshold?: number;
@@ -254,6 +256,8 @@ export interface CombinedAnalysisResponse {
   scope?: ScopeOutput | null;
   risk?: RiskOutput | null;
   blockers?: BlockerOutput | null;
+  documentation?: DocumentationBundle | null;
+  health?: ProjectHealthScore | null;
   errors: Record<string, string>;
 }
 
@@ -271,4 +275,226 @@ export interface AnalysisRequest {
   project_id?: string;
   document_ids?: string[] | null;
   force_refresh?: boolean;
+}
+
+// Milestone 3 Schemas
+
+export interface ProjectWorkspaceSummary {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+  document_count: number;
+  total_chunks: number;
+  health_score?: number | null;
+  health_status: string;
+  has_analysis: boolean;
+  has_documentation: boolean;
+}
+
+export interface UserStoryRecord {
+  story_id: string;
+  story_title: string;
+  user_role: string;
+  user_requirement: string;
+  business_value: string;
+  description: string;
+  acceptance_criteria: string[];
+  priority: string;
+  related_module: string;
+  dependencies: string[];
+  source_document: string;
+  status: string;
+  is_ai_suggested: boolean;
+  manually_edited: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RiskRegisterRecord {
+  risk_id: string;
+  risk_title: string;
+  risk_description: string;
+  risk_category: string;
+  probability: string;
+  impact: string;
+  severity: string;
+  risk_owner: string;
+  mitigation_strategy: string;
+  contingency_plan: string;
+  current_status: string;
+  related_tasks_or_milestones: string[];
+  source_document: string;
+  evidence: string[];
+  origin_type: 'Documented' | 'AI-Predicted';
+  manually_edited: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActionItemRecord {
+  action_id: string;
+  task_title: string;
+  description: string;
+  assigned_to: string;
+  priority: string;
+  due_date: string;
+  status: string;
+  related_blocker: string;
+  dependencies: string[];
+  recommended_next_step: string;
+  source_document: string;
+  manually_edited: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentationBundle {
+  project_id: string;
+  generated_at: string;
+  updated_at: string;
+  user_stories: UserStoryRecord[];
+  risk_register: RiskRegisterRecord[];
+  action_items: ActionItemRecord[];
+  missing_documentation: string[];
+  sources_used: string[];
+  preserved_manual_edits: number;
+  generation_warnings: string[];
+}
+
+export interface DocumentationSummary {
+  project_id: string;
+  has_documentation: boolean;
+  user_stories_count: number;
+  risk_register_count: number;
+  action_items_count: number;
+  missing_documentation_count: number;
+  manual_edits_count: number;
+  generated_at?: string | null;
+  updated_at?: string | null;
+  missing_documentation?: string[];
+  sources_used?: string[];
+}
+
+export interface HealthWeights {
+  scope_clarity: number;
+  timeline_health: number;
+  blocker_health: number;
+}
+
+export interface DimensionScoreDetail {
+  dimension: string;
+  score?: number | null;
+  weight: number;
+  weighted_contribution: number;
+  explanation: string;
+  positive_factors: string[];
+  negative_factors: string[];
+  missing_data_notes: string[];
+}
+
+export interface ProjectHealthScore {
+  project_id: string;
+  overall_score?: number | null;
+  classification: string;
+  color: string;
+  is_provisional: boolean;
+  weights: HealthWeights;
+  scope_clarity: DimensionScoreDetail;
+  timeline_health: DimensionScoreDetail;
+  blocker_health: DimensionScoreDetail;
+  positive_factors: string[];
+  negative_factors: string[];
+  recommendations: string[];
+  missing_information: string[];
+  metrics_snapshot: Record<string, any>;
+  calculated_at: string;
+}
+
+export interface HealthHistoryEntry {
+  timestamp: string;
+  overall_score?: number | null;
+  classification: string;
+  scope_clarity_score?: number | null;
+  timeline_health_score?: number | null;
+  blocker_health_score?: number | null;
+  is_provisional: boolean;
+}
+
+export interface PortfolioHealthSummary {
+  aggregation_method: string;
+  portfolio_score?: number | null;
+  portfolio_classification: string;
+  evaluated_projects_count: number;
+  unavailable_projects_count: number;
+  project_scores: Array<{
+    project_id: string;
+    project_name: string;
+    overall_score?: number | null;
+    classification: string;
+    color: string;
+    is_provisional: boolean;
+  }>;
+  calculated_at: string;
+}
+
+export interface AssistantEvidenceCard {
+  chunk_id: string;
+  document_name: string;
+  page_number?: number | null;
+  similarity_score: number;
+  excerpt: string;
+}
+
+export interface AssistantMessageRecord {
+  id: string;
+  project_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  factual_findings?: string | null;
+  recommendations?: string | null;
+  source_documents: string[];
+  evidence_cards: AssistantEvidenceCard[];
+  has_relevant_context: boolean;
+  confidence_assessment: string;
+  model_used: string;
+  latency_ms: number;
+  timestamp: string;
+}
+
+export interface AssistantChatResponse {
+  project_id: string;
+  user_message: AssistantMessageRecord;
+  assistant_message: AssistantChatResponse['user_message'];
+}
+
+export interface AgentExecutionLogEntry {
+  execution_id: string;
+  agent_id: string;
+  agent_name: string;
+  project_id: string;
+  status: 'Idle' | 'Running' | 'Completed' | 'Failed' | 'Waiting';
+  started_at: string;
+  completed_at?: string | null;
+  duration_ms: number;
+  processed_documents: number;
+  generated_results_count: number;
+  warnings: string[];
+  error_message?: string | null;
+}
+
+export interface AgentMonitorStatus {
+  agent_id: string;
+  name: string;
+  role: string;
+  description: string;
+  status: 'Idle' | 'Running' | 'Completed' | 'Failed' | 'Waiting';
+  last_execution_time?: string | null;
+  execution_duration_ms: number;
+  processed_documents: number;
+  generated_results_count: number;
+  warnings: string[];
+  error_message?: string | null;
+  recent_history: AgentExecutionLogEntry[];
 }

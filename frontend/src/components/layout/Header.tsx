@@ -1,10 +1,13 @@
 import React from 'react';
 import { Menu, X } from 'lucide-react';
-import { SystemHealth } from '../../types';
+import { SystemHealth, ProjectWorkspaceSummary } from '../../types';
 
 interface HeaderProps {
   health: SystemHealth | null;
   activeSection: string;
+  projects?: ProjectWorkspaceSummary[];
+  activeProjectId?: string;
+  onSelectProject?: (projectId: string) => void;
   isMobileMenuOpen?: boolean;
   onToggleMobileMenu?: () => void;
 }
@@ -17,9 +20,22 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const isHealthy = health?.status === 'healthy';
 
+  const sectionLabels: Record<string, string> = {
+    dashboard: 'Executive Overview',
+    workspaces: 'Workspaces',
+    documents: 'Documents',
+    analysis: 'AI Project Analysis',
+    documentation: 'AI Project Analysis',
+    health: 'Project Health',
+    assistant: 'Intelligence Assistant',
+    architecture: 'Agent Management',
+    settings: 'Settings',
+  };
+  const activeLabel = sectionLabels[activeSection] || activeSection.replace('-', ' ');
+
   return (
-    <header className="h-16 border-b border-slate-200/90 bg-white/95 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
-      <div className="flex items-center gap-3">
+    <header className="h-16 border-b border-slate-200/90 bg-white/95 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs gap-3">
+      <div className="flex items-center gap-3 min-w-0">
         {onToggleMobileMenu && (
           <button
             onClick={onToggleMobileMenu}
@@ -30,31 +46,30 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-slate-900 flex items-center justify-center text-white font-extrabold text-sm tracking-wide shadow-sm shrink-0">
-          PI
-        </div>
-        <div>
+        <img
+          src="./logo.png"
+          alt="AI Project Intelligence Logo"
+          className="w-10 h-10 rounded-full object-contain shrink-0"
+        />
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-none truncate max-w-[200px] sm:max-w-none">
+            <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-none truncate">
               AI Project Intelligence
             </h1>
-            <span className="hidden sm:inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/60 shadow-2xs">
-              Milestone 2 • Multi-Agent
-            </span>
           </div>
-          <p className="text-xs text-slate-500 font-medium mt-1 capitalize flex items-center gap-1.5 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
-            Active: <span className="text-slate-700 font-semibold">{activeSection.replace('-', ' ')}</span>
+          <p className="text-xs text-slate-500 font-medium mt-1 flex items-center gap-1.5 truncate">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+            Active: <span className="text-slate-700 font-semibold">{activeLabel}</span>
           </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5 shrink-0">
         {/* Backend Connection Indicator */}
         <div className="flex items-center gap-2 text-xs px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/80 shadow-2xs">
-          <span className={`w-2 h-2 rounded-full shrink-0 ${isHealthy ? 'bg-emerald-500 shadow-sm shadow-emerald-500/50 animate-pulse' : 'bg-rose-500'}`} />
+          <span className={`w-2 h-2 rounded-full shrink-0 ${isHealthy ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
           <span className="font-semibold text-slate-700 hidden sm:inline">
-            {isHealthy ? 'Backend & ChromaDB Online' : 'Connecting to API...'}
+            {isHealthy ? 'Backend & ChromaDB Online' : 'Connecting...'}
           </span>
           <span className="font-semibold text-slate-700 sm:hidden">
             {isHealthy ? 'Online' : 'Offline'}

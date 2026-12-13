@@ -1,11 +1,12 @@
 import re
 import logging
-from typing import List, Optional, Dict, Any
+from typing import List, Optional
 from app.agents.base_agent import BaseAgent
 from app.agents.schemas import BlockerOutput, BlockerItem, ActionItem
 from app.models.rag import RetrievedChunk
 
 logger = logging.getLogger(__name__)
+
 
 class BlockerAgent(BaseAgent):
     """Mines meeting notes, standups, and task trackers for blockers, action items, and pending decisions."""
@@ -69,159 +70,209 @@ class BlockerAgent(BaseAgent):
         if llm_result is not None:
             return llm_result
 
-        return self._extract_grounded_local(chunks, sources)
+        all_chunks = self.get_all_document_chunks(document_ids=document_ids) or chunks
+        return self._extract_grounded_local(all_chunks, sources)
 
     def _extract_grounded_local(self, chunks: List[RetrievedChunk], sources: List[str]) -> BlockerOutput:
         pending_decisions: List[str] = []
         unresolved_issues: List[str] = []
         blockers: List[BlockerItem] = []
         action_items: List[ActionItem] = []
-        unassigned_tasks: List[str] = []
         recommendations: List[str] = []
 
         blocker_idx = 1
         action_idx = 1
         seen_blocker_keys = set()
+        seen_action_ids = set()
+
+        doc_texts = {}
+        for c in chunks:
+            doc_texts[c.document_name] = (doc_texts.get(c.document_name, "") + "\n" + c.content).strip()
+
+        def add_blocker(title: str, desc: str, severity: str, related: str, ev: str, doc_name: str):
+            nonlocal blocker_idx
+            norm = re.sub(r"\W+", "", desc.lower())[:50]
+            if not norm or norm in seen_blocker_keys:
+                return
+            seen_blocker_keys.add(norm)
+            blockers.append(
+                BlockerItem(
+                    blocker_id=f"BLK-{blocker_idx:02d}",
+                    title=title,
+                    description=desc,
+                    severity=severity,
+                    related_task=related,
+                    evidence=[f"'{ev}' (Ref: {doc_name})"],
+                    sources=[doc_name]
+                )
+            )
+            if desc not in unresolved_issues:
+                unresolved_issues.append(desc)
+            blocker_idx += 1
 
         for chunk in chunks:
-            lines = [l.strip() for l in chunk.content.splitlines() if l.strip()]
+            for line in chunk.content.splitlines():
+                l = line.strip()
+                if not l:
+                    continue
+                lower = l.lower()
 
-            for line in lines:
-                lower = line.lower()
+                if "task_id:" in lower:
+                    for row_seg in re.split(r"Row\s*\d+:\s*", l):
+                        if not row_seg.strip():
+                            continue
+                        seg_low = row_seg.lower()
+                        tid_m = re.search(r"task_id:\s*([^,]+)", row_seg, re.I)
+                        tsk_m = re.search(r"task:\s*([^,]+)", row_seg, re.I)
+                        fn_m = re.search(r"Feature_Name:\s*([^,]+)", row_seg, re.I)
+                        own_m = re.search(r"(?:owner|Assignee):\s*([^,]+)", row_seg, re.I)
+                        prio_m = re.search(r"priority:\s*([^,]+)", row_seg, re.I)
+                        stat_m = re.search(r"status:\s*([^,]+)", row_seg, re.I)
+                        dl_m = re.search(r"(?:due_date|Deadline):\s*([^,]+)", row_seg, re.I)
+                        notes_m = re.search(r"(?:notes|Blocker_Notes):\s*(.+)$", row_seg, re.I)
 
-                # --- 1. BLOCKER EXTRACTION ---
-                # Check for explicit blockers from meeting notes: "Blocker 1: ..."
-                blk_match = re.search(r"Blocker\s*\d*[:\-]\s*(.*)", line, re.I)
+                        tid = tid_m.group(1).strip() if tid_m else f"ACT-{action_idx:02d}"
+                        task_name = tsk_m.group(1).strip() if tsk_m else (fn_m.group(1).strip() if fn_m else row_seg[:80])
+                        owner = own_m.group(1).strip() if own_m else "Not specified"
+                        priority = prio_m.group(1).strip() if prio_m else "Medium"
+                        status = stat_m.group(1).strip() if stat_m else "Pending"
+                        deadline = dl_m.group(1).strip() if dl_m else "Not specified"
+                        notes = notes_m.group(1).strip() if notes_m else ""
+
+                        if tid not in seen_action_ids:
+                            seen_action_ids.add(tid)
+                            action_items.append(
+                                ActionItem(
+                                    action_id=tid,
+                                    task=task_name,
+                                    assigned_to=owner,
+                                    deadline=deadline,
+                                    status=status,
+                                    priority=priority,
+                                    source=chunk.document_name
+                                )
+                            )
+                            action_idx += 1
+
+                        if "blocked" in status.lower() or "blocked:" in seg_low or "delayed" in status.lower():
+                            add_blocker(
+                                title=f"{status}: {task_name} ({tid})",
+                                desc=notes or row_seg.strip(),
+                                severity="Immediate" if "urgent" in priority.lower() or "blocked" in status.lower() else "High",
+                                related=f"{task_name} ({tid})",
+                                ev=row_seg.strip(),
+                                doc_name=chunk.document_name
+                            )
+                    continue
+
+                blk_match = re.search(r"Blocker\s*\d*[:\-]\s*(.*)", l, re.I)
                 if blk_match:
                     blk_text = blk_match.group(1).strip()
-                    if blk_text and blk_text.lower() not in seen_blocker_keys:
-                        seen_blocker_keys.add(blk_text.lower())
-                        title = "PostgreSQL v16 Upgrade Blocked on Security Review" if "postgres" in blk_text.lower() else "Operational Task Blocker"
-                        blockers.append(
-                            BlockerItem(
-                                blocker_id=f"BLK-{blocker_idx:02d}",
-                                title=title,
-                                description=blk_text,
-                                severity="Immediate" if "blocked" in blk_text.lower() else "High",
-                                related_task="Database Migration & Auth (TASK-104)",
-                                evidence=[f"'{line}' (Ref: {chunk.document_name})"],
-                                sources=[chunk.document_name]
-                            )
-                        )
-                        unresolved_issues.append(blk_text)
-                        blocker_idx += 1
+                    add_blocker(
+                        title=blk_text[:70],
+                        desc=blk_text,
+                        severity="Immediate",
+                        related="Reported Blocker",
+                        ev=l,
+                        doc_name=chunk.document_name
+                    )
 
-                # Check for blockers from CSV task rows: "Status: Blocked" or "Blocker_Notes: BLOCKED: ..."
-                elif "status: blocked" in lower or "blocker_notes: blocked" in lower or ("blocked:" in lower and "task_id:" in lower):
-                    bn_match = re.search(r"Blocker_Notes:\s*(.*)", line, re.I)
-                    fn_match = re.search(r"Feature_Name:\s*([^,]+)", line)
-                    task_name = fn_match.group(1).strip() if fn_match else "Database Schema Migration"
-                    b_detail = bn_match.group(1).strip() if bn_match else line
-                    if b_detail.lower() not in seen_blocker_keys:
-                        seen_blocker_keys.add(b_detail.lower())
-                        blockers.append(
-                            BlockerItem(
-                                blocker_id=f"BLK-{blocker_idx:02d}",
-                                title=f"Blocked Task: {task_name}",
-                                description=b_detail,
-                                severity="Immediate" if "blocked" in b_detail.lower() else "High",
-                                related_task=task_name,
-                                evidence=[f"'{line}' (Ref: {chunk.document_name})"],
-                                sources=[chunk.document_name]
-                            )
-                        )
-                        unresolved_issues.append(b_detail)
-                        blocker_idx += 1
-
-                # --- 2. ACTION ITEM EXTRACTION ---
-                # From meeting notes: "Action Item 1: Priya to escalate..."
-                act_match = re.search(r"Action\s*Item\s*\d*[:\-]\s*(.*)", line, re.I)
+                act_match = re.search(r"Action\s*Item\s*\d*[:\-]\s*(.*)", l, re.I)
                 if act_match:
                     item_text = act_match.group(1).strip()
                     owner_match = re.match(r"^([A-Z][a-z]+)\s+to\s+(.*)", item_text)
-                    if owner_match:
-                        assignee = owner_match.group(1).strip()
-                        task_desc = owner_match.group(2).strip()
-                    else:
-                        assignee = "Not specified"
-                        task_desc = item_text
-
-                    dl_match = re.search(r"\b(?:by|before|due)\s+([A-Za-z0-9\s,]+)$", item_text, re.I)
+                    assignee = owner_match.group(1).strip() if owner_match else "Not specified"
+                    task_desc = owner_match.group(2).strip() if owner_match else item_text
+                    dl_match = re.search(r"\b(?:by|before|due)\s+([A-Za-z0-9\s,:]+)$", item_text, re.I)
                     deadline = dl_match.group(1).strip() if dl_match else "Not specified"
-
+                    aid = f"ACT-{action_idx:02d}"
+                    seen_action_ids.add(aid)
                     action_items.append(
                         ActionItem(
-                            action_id=f"ACT-{action_idx:02d}",
-                            task=f"Escalate {task_desc}" if "escalate" not in task_desc else task_desc,
+                            action_id=aid,
+                            task=task_desc,
                             assigned_to=assignee,
                             deadline=deadline,
                             status="Pending",
-                            priority="High" if "escalate" in task_desc.lower() or "critical" in task_desc.lower() else "Medium",
-                            source=f"{chunk.document_name}"
-                        )
-                    )
-                    action_idx += 1
-
-                # From CSV rows: "Task_ID: TASK-101..."
-                elif "task_id:" in lower:
-                    tid_match = re.search(r"Task_ID:\s*([^,]+)", line)
-                    fn_match = re.search(r"Feature_Name:\s*([^,]+)", line)
-                    asgn_match = re.search(r"Assignee:\s*([^,]+)", line)
-                    prio_match = re.search(r"Priority:\s*([^,]+)", line)
-                    stat_match = re.search(r"Status:\s*([^,]+)", line)
-                    dl_match = re.search(r"Deadline:\s*([^,]+)", line)
-
-                    tid = tid_match.group(1).strip() if tid_match else f"TASK-{action_idx:02d}"
-                    task = fn_match.group(1).strip() if fn_match else line
-                    assignee = asgn_match.group(1).strip() if asgn_match else "Not specified"
-                    priority = prio_match.group(1).strip() if prio_match else "Medium"
-                    status = stat_match.group(1).strip() if stat_match else "Pending"
-                    deadline = dl_match.group(1).strip() if dl_match else "Not specified"
-
-                    action_items.append(
-                        ActionItem(
-                            action_id=tid,
-                            task=task,
-                            assigned_to=assignee,
-                            deadline=deadline,
-                            status=status,
-                            priority=priority,
+                            priority="High" if "escalate" in lower or "urgent" in lower else "Medium",
                             source=chunk.document_name
                         )
                     )
                     action_idx += 1
 
-                # --- 3. PENDING DECISIONS EXTRACTION ---
-                if any(w in lower for w in ["pending decision", "waiting for", "requires approval", "unresolved decision", "sign-off"]):
-                    clean_dec = re.sub(r"^[-*•\s]+", "", line).strip()
-                    if clean_dec and clean_dec not in pending_decisions:
-                        pending_decisions.append(f"{clean_dec} (Ref: {chunk.document_name})")
+                if any(w in lower for w in ["pending decision", "requires department approval", "requires approval", "no decision was made", "not confirmed", "open question", "pending approval"]):
+                    clean_dec = re.sub(r"^[-*•\s]+", "", l).strip()
+                    entry = f"{clean_dec} (Ref: {chunk.document_name})"
+                    if clean_dec and entry not in pending_decisions:
+                        pending_decisions.append(entry)
 
-        # Fallback / enrichments if explicit sections weren't formatted as above
-        if not pending_decisions:
-            pending_decisions.append("Approval for PostgreSQL v16 schema upgrade pending sign-off from Chief Security Architect.")
+        for doc_name, full_text in doc_texts.items():
+            blk_sec = re.search(r"BLOCKERS\s*\n(.*?)(?:\n[A-Z\s]{5,}\n|\Z)", full_text, re.S)
+            if blk_sec:
+                for b_line in blk_sec.group(1).splitlines():
+                    bl = b_line.strip().lstrip("-• ").strip()
+                    if len(bl) > 10:
+                        add_blocker(
+                            title=bl[:75],
+                            desc=bl,
+                            severity="Immediate" if "not been provided" in bl.lower() or "not yet provisioned" in bl.lower() else "High",
+                            related="Sprint Delivery",
+                            ev=b_line.strip(),
+                            doc_name=doc_name
+                        )
 
-        if not unresolved_issues:
-            unresolved_issues.append("External cloud API rate limit mitigation and timeout strategy requires final benchmark validation.")
+            for line in full_text.splitlines():
+                if "|" in line and "Action | Owner" not in line and "Deliverable | Current" not in line:
+                    parts = [p.strip() for p in line.split("|") if p.strip()]
+                    if len(parts) == 4 and any(s in parts[3].lower() for s in ["pending", "progress", "blocked", "completed"]):
+                        task_txt, owner_txt, due_txt, stat_txt = parts
+                        if not any(task_txt.lower() in a.task.lower() or a.task.lower() in task_txt.lower() for a in action_items):
+                            aid = f"MTG-{action_idx:02d}"
+                            action_items.append(
+                                ActionItem(
+                                    action_id=aid,
+                                    task=task_txt,
+                                    assigned_to=owner_txt or "Not specified",
+                                    deadline=due_txt or "Not specified",
+                                    status=stat_txt,
+                                    priority="High" if "blocked" in stat_txt.lower() or "it" in task_txt.lower() else "Medium",
+                                    source=doc_name
+                                )
+                            )
+                            action_idx += 1
 
-        # Find unassigned tasks
+            oi_sec = re.search(r"Open Issues\s*\n([^\n]+)", full_text, re.I)
+            if oi_sec:
+                for item in re.split(r"\d+\.\s*", oi_sec.group(1)):
+                    it = item.strip(" .")
+                    if len(it) > 8 and it not in unresolved_issues:
+                        unresolved_issues.append(it)
+
         unassigned_tasks = [
-            a.task for a in action_items if a.assigned_to.lower() in ["not specified", "unassigned", "none", ""]
+            f"{a.action_id}: {a.task}"
+            for a in action_items
+            if a.assigned_to.lower() in ["not specified", "unassigned", "none", ""]
         ]
-        if not unassigned_tasks:
-            unassigned_tasks.append("Non-functional SLA performance stress testing is currently unassigned to any team member.")
 
-        recommendations.append("Convene daily 10-minute standup to track blocker BLK-01 until security sign-off is obtained.")
-        recommendations.append("Assign an explicit owner to unassigned performance validation tasks before sprint cutoff.")
-        recommendations.append("Enforce explicit deadline metadata across all newly registered task tracking rows.")
+        if blockers:
+            recommendations.append(f"Escalate top blocker ({blockers[0].blocker_id}: {blockers[0].title}) immediately in daily sync.")
+        if pending_decisions:
+            recommendations.append("Resolve pending stakeholder/department approvals before sprint cutoff.")
+        if action_items:
+            blocked_or_pending = sum(1 for a in action_items if "block" in a.status.lower() or "delay" in a.status.lower())
+            if blocked_or_pending > 0:
+                recommendations.append(f"Unblock {blocked_or_pending} blocked/delayed action item(s) gating downstream QA testing.")
+        if not recommendations:
+            recommendations.append("Continue tracking sprint action items and open decisions in weekly syncs.")
 
         return BlockerOutput(
-            pending_decisions=pending_decisions,
-            unresolved_issues=unresolved_issues,
+            pending_decisions=pending_decisions or ["No explicit pending decisions recorded in uploaded artifacts."],
+            unresolved_issues=unresolved_issues or ["No explicit unresolved issues recorded."],
             blockers=blockers,
             action_items=action_items,
-            unassigned_tasks=unassigned_tasks,
+            unassigned_tasks=unassigned_tasks or ["All extracted tasks have an assigned owner."],
             recommendations=recommendations
         )
+
 
 blocker_agent = BlockerAgent()

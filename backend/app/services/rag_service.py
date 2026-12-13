@@ -13,12 +13,22 @@ class RAGService:
 
     def query(self, req: QueryRequest) -> QueryResponse:
         start_time = time.time()
-        
+
+        scoped_doc_ids = req.document_ids
+        if req.project_id:
+            from app.services.document_manager import document_manager
+            proj_ids = document_manager.get_project_document_ids(req.project_id)
+            if scoped_doc_ids:
+                allowed = set(proj_ids)
+                scoped_doc_ids = [d for d in scoped_doc_ids if d in allowed]
+            else:
+                scoped_doc_ids = proj_ids
+
         # 1. Retrieve top-k relevant chunks
         chunks = self.vector_store.query(
             query_text=req.question,
             top_k=req.top_k,
-            document_ids=req.document_ids
+            document_ids=scoped_doc_ids
         )
 
         min_threshold = req.similarity_threshold if req.similarity_threshold is not None else settings.SIMILARITY_THRESHOLD

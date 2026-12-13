@@ -33,6 +33,7 @@ class DocumentChunk(BaseModel):
 
 class DocumentMetadata(BaseModel):
     id: str = Field(description="Unique UUID for the document")
+    project_id: str = Field(default="default", description="Project/Workspace ID this document belongs to")
     filename: str = Field(description="Original uploaded filename")
     stored_path: str = Field(description="Relative path where original file is saved")
     file_type: DocumentType = Field(description="Document type (pdf, docx, csv, txt)")

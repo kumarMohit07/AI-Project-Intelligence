@@ -50,6 +50,7 @@ class VectorStoreService:
         metadatas = [
             {
                 "document_id": chunk.document_id,
+                "project_id": str(chunk.metadata.get("project_id", "default")),
                 "document_name": chunk.document_name,
                 "source_type": chunk.source_type.value,
                 "page_number": chunk.page_number if chunk.page_number is not None else -1,
@@ -95,6 +96,9 @@ class VectorStoreService:
     ) -> List[RetrievedChunk]:
         col = self.get_collection()
         if col.count() == 0:
+            return []
+
+        if document_ids is not None and len(document_ids) == 0:
             return []
 
         where_clause = None

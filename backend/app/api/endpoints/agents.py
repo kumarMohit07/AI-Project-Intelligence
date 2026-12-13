@@ -80,9 +80,37 @@ def get_blocker_results(project_id: str):
     results = orchestrator.get_results(project_id)
     return results.blockers if results else None
 
+@router.get("/status")
+def get_all_agents_monitor_status(project_id: str = "default"):
+    """Retrieve live operational status, execution metrics, and recent run history for all 4 AI agents."""
+    return {
+        "project_id": project_id,
+        "agents": orchestrator.get_agents_monitor_status(project_id=project_id)
+    }
+
 @router.get("/status/{project_id}")
 def get_analysis_status(project_id: str):
     return orchestrator.get_status(project_id)
+
+@router.post("/{agent_id}/run")
+def run_specific_agent(agent_id: str, request: AnalysisRequest = AnalysisRequest()):
+    """Execute or retry a specific agent (agent-01-scope, agent-02-risk, agent-03-blockers, agent-04-documentation)."""
+    try:
+        result = orchestrator.run_agent_by_id(
+            agent_id=agent_id,
+            project_id=request.project_id,
+            document_ids=request.document_ids
+        )
+        return {
+            "status": "completed",
+            "agent_id": agent_id,
+            "project_id": request.project_id,
+            "result": result
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Agent execution failed: {str(e)}")
 
 @router.get("/document/{doc_id}/results", response_model=Optional[CombinedAnalysisResponse])
 def get_document_analysis_results(doc_id: str, project_id: str = "default"):
@@ -208,6 +236,44 @@ AGENT_SPECIFICATIONS: List[AgentSpecification] = [
         prompt_blueprint="Parse team communications and task records to extract action items and blockers.",
         interactions=[
             "Shares unresolved blockers with Risk Agent to correlate risk score escalation."
+        ]
+    ),
+    AgentSpecification(
+        agent_id="agent-04-documentation",
+        name="Documentation Generation Agent",
+        role=AgentRole.DOCUMENTATION_GENERATION,
+        version="v1.0",
+        status="Active (Milestone 3)",
+        description="Synthesizes structured User Stories, a comprehensive Risk Register, prioritized Action Items, and Missing Documentation insights from uploaded artifacts and Milestone 2 agent outputs.",
+        responsibilities=[
+            "Generate structured user stories with measurable acceptance criteria",
+            "Construct traceable risk register reusing Risk Agent IDs and preventing duplicates",
+            "Compile structured action item matrices without fabricating owners or due dates",
+            "Identify missing documentation gaps and track provenance"
+        ],
+        input_artifacts=[
+            "SRS Documents & Project Proposals",
+            "Sprint Progress Updates & CSV Task Trackers",
+            "Outputs from Scope, Risk, and Blocker Agents"
+        ],
+        output_schema={
+            "user_stories": "List[UserStoryRecord]",
+            "risk_register": "List[RiskRegisterRecord]",
+            "action_items": "List[ActionItemRecord]",
+            "missing_documentation": "List[string]"
+        },
+        rag_retrieval_strategy={
+            "query_patterns": [
+                "user roles, functional requirements, acceptance criteria",
+                "risks, blockers, mitigation, contingency",
+                "action items, owners, deadlines, status"
+            ],
+            "top_k": 12,
+            "filter_types": ["pdf", "docx", "csv", "txt", "xlsx"]
+        },
+        prompt_blueprint="Synthesize source-attributed user stories, risk register, and action items reusing verified M2 agent outputs.",
+        interactions=[
+            "Consumes outputs from Agents 1, 2, and 3 and persists structured artifacts to Documentation Center."
         ]
     )
 ]

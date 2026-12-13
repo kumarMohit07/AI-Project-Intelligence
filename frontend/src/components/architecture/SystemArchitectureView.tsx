@@ -2,132 +2,233 @@ import React, { useState, useEffect } from 'react';
 import {
   Cpu,
   ArrowRight,
-  CheckCircle2
+  CheckCircle2,
+  Play,
+  RefreshCw,
+  Clock,
+  AlertTriangle,
+  Activity
 } from 'lucide-react';
-import { AgentSpecification } from '../../types';
+import { AgentSpecification, AgentMonitorStatus } from '../../types';
 import { apiClient } from '../../api/client';
 
-export const SystemArchitectureView: React.FC = () => {
+interface SystemArchitectureViewProps {
+  projectId: string;
+  onRefreshParent?: () => void;
+}
+
+export const SystemArchitectureView: React.FC<SystemArchitectureViewProps> = ({
+  projectId,
+  onRefreshParent,
+}) => {
   const [agents, setAgents] = useState<AgentSpecification[]>([]);
+  const [monitorAgents, setMonitorAgents] = useState<AgentMonitorStatus[]>([]);
   const [activeAgentId, setActiveAgentId] = useState<string>('agent-01-scope');
+  const [runningAgentId, setRunningAgentId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    loadSpecs();
-  }, []);
+    loadAll();
+  }, [projectId]);
 
-  const loadSpecs = async () => {
+  const loadAll = async () => {
     try {
-      const data = await apiClient.getAgentSpecifications();
-      setAgents(data);
+      const [specs, mon] = await Promise.all([
+        apiClient.getAgentSpecifications(),
+        apiClient.getAgentsMonitorStatus(projectId),
+      ]);
+      setAgents(specs);
+      setMonitorAgents(mon.agents);
     } catch (e: any) {
       console.error('Failed to load agent specifications:', e);
     }
   };
 
+  const handleRunAgent = async (agentId: string) => {
+    setRunningAgentId(agentId);
+    setErrorMsg(null);
+    try {
+      await apiClient.runAgentById(agentId, projectId);
+      await loadAll();
+      onRefreshParent?.();
+    } catch (err: any) {
+      setErrorMsg(`Agent run failed: ${err.message}`);
+      await loadAll();
+    } finally {
+      setRunningAgentId(null);
+    }
+  };
+
   const selectedAgent = agents.find((a) => a.agent_id === activeAgentId) || agents[0];
 
+  const getStatusStyle = (status: string) => {
+    if (status === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    if (status === 'Running') return 'bg-amber-50 text-amber-800 border-amber-200';
+    if (status === 'Failed') return 'bg-rose-50 text-rose-800 border-rose-200';
+    if (status === 'Waiting') return 'bg-slate-100 text-slate-700 border-slate-300';
+    return 'bg-slate-100 text-slate-600 border-slate-200';
+  };
+
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
+    <div className="space-y-8 max-w-7xl mx-auto pb-12">
       {/* Title */}
-      <div className="pb-2 border-b border-slate-200">
-        <h2 className="text-xl font-bold text-slate-900 tracking-tight">System & Multi-Agent Architecture</h2>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Detailed technical specifications, data contracts, and interaction topologies for the platform's multi-agent intelligence pipeline.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-200">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Agent Management & System Architecture</h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Live execution monitoring, retry controls, execution history, and technical contracts for the 4-Agent pipeline.
+          </p>
+        </div>
+        <button
+          onClick={loadAll}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer self-start sm:self-auto"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Refresh Telemetry</span>
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {/* Live Agent Monitoring Cards */}
+      <div className="space-y-3">
+        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+          <Activity className="w-4 h-4 text-slate-700" />
+          <span>Autonomous Agents Operational Status (Workspace: {projectId})</span>
+        </h3>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {monitorAgents.map((mon) => {
+            const isRunning = runningAgentId === mon.agent_id || mon.status === 'Running';
+            return (
+              <div key={mon.agent_id} className="bg-white rounded-xl border border-slate-200 shadow-2xs p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold text-slate-900">{mon.name}</h4>
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${getStatusStyle(isRunning ? 'Running' : mon.status)}`}>
+                        {isRunning ? 'Running' : mon.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 leading-relaxed">{mon.description}</p>
+                  </div>
+
+                  <button
+                    onClick={() => handleRunAgent(mon.agent_id)}
+                    disabled={runningAgentId !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer transition shadow-xs"
+                  >
+                    {isRunning ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                    <span>{mon.status === 'Failed' ? 'Retry' : 'Run Agent'}</span>
+                  </button>
+                </div>
+
+                {/* Telemetry Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200/80">
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Last Run</div>
+                    <div className="font-semibold text-slate-800 truncate">
+                      {mon.last_execution_time
+                        ? new Date(mon.last_execution_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                        : 'Never'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Duration</div>
+                    <div className="font-mono font-semibold text-slate-800">{mon.execution_duration_ms.toFixed(0)} ms</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Processed Docs</div>
+                    <div className="font-mono font-semibold text-slate-800">{mon.processed_documents}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Generated Items</div>
+                    <div className="font-mono font-semibold text-slate-800">{mon.generated_results_count}</div>
+                  </div>
+                </div>
+
+                {mon.error_message && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                    <strong>Error:</strong> {mon.error_message}
+                  </div>
+                )}
+
+                {mon.warnings.length > 0 && (
+                  <div className="text-[11px] text-amber-800 bg-amber-50/70 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    <strong>Note:</strong> {mon.warnings[0]}
+                  </div>
+                )}
+
+                {/* Recent Execution History */}
+                {mon.recent_history.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      <span>Recent Runs ({mon.recent_history.length})</span>
+                    </div>
+                    <div className="space-y-1 max-h-24 overflow-y-auto text-[11px]">
+                      {mon.recent_history.slice(0, 3).map((h) => (
+                        <div key={h.execution_id} className="flex items-center justify-between text-slate-600 bg-slate-50/60 px-2 py-1 rounded">
+                          <span className="font-mono">{h.execution_id}</span>
+                          <span>{h.status} • {h.generated_results_count} items • {h.duration_ms.toFixed(0)}ms</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Global Architecture Topology Diagram */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-6 space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">End-to-End System Flow (Milestone 1 Foundation → Multi-Agent Expansion)</h3>
+            <h3 className="text-sm font-semibold text-slate-900">End-to-End Multi-Agent RAG Pipeline (Milestones 1–3)</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Unified knowledge base grounding multi-agent specialized inference.
+              Unified knowledge base powering 4 specialized agents, Health Scoring, and Conversational RAG Assistant.
             </p>
           </div>
-          <span className="text-xs font-mono px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
-            System Topology v2.0
+          <span className="text-xs font-mono px-3 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+            Architecture v3.0
           </span>
         </div>
 
-        {/* Visual Pipeline Flow */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 relative">
-          {/* Stage 1: Ingestion */}
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3 relative group">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 font-bold text-xs">
-              01
-            </div>
-            <div>
-              <div className="text-sm font-semibold text-slate-900">Document Ingestion</div>
-              <p className="text-xs text-slate-500 mt-1">
-                PyMuPDF, python-docx, pandas parser for PDF, DOCX, CSV, TXT. Validation & SHA-256 hash tracking.
-              </p>
-            </div>
-            <div className="text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded font-semibold border border-emerald-200 inline-block">
-              Implemented in M1
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs">01</div>
+            <div className="text-sm font-semibold text-slate-900">Document Ingestion</div>
+            <p className="text-xs text-slate-500">PDF, DOCX, CSV, XLSX, TXT extraction with SHA-256 deduplication and workspace tagging.</p>
           </div>
-
-          {/* Stage 2: Chunk & Embed */}
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3 relative group">
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-700 font-bold text-xs">
-              02
-            </div>
-            <div>
-              <div className="text-sm font-semibold text-slate-900">Semantic Vector Store</div>
-              <p className="text-xs text-slate-500 mt-1">
-                Sliding window chunking with sentence boundaries, standard semantic embeddings, and ChromaDB persistent storage.
-              </p>
-            </div>
-            <div className="text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded font-semibold border border-emerald-200 inline-block">
-              Implemented in M1
-            </div>
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs">02</div>
+            <div className="text-sm font-semibold text-slate-900">ChromaDB Vector Index</div>
+            <p className="text-xs text-slate-500">Sentence-boundary chunks embedded locally using Standard Semantic 384-d cosine vectors.</p>
           </div>
-
-          {/* Stage 3: Grounded RAG */}
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3 relative group">
-            <div className="w-8 h-8 rounded-lg bg-purple-50 border border-purple-200 flex items-center justify-center text-purple-700 font-bold text-xs">
-              03
-            </div>
-            <div>
-              <div className="text-sm font-semibold text-slate-900">Grounded RAG Engine</div>
-              <p className="text-xs text-slate-500 mt-1">
-                Top-k cosine similarity retrieval, threshold filtering, verifiable source citations, and interactive RAG playground.
-              </p>
-            </div>
-            <div className="text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded font-semibold border border-emerald-200 inline-block">
-              Implemented in M1 & M2
-            </div>
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs">03</div>
+            <div className="text-sm font-semibold text-slate-900">4 Cooperative Agents</div>
+            <p className="text-xs text-slate-500">Scope, Risk, Blocker, and Documentation Generation Agents sharing validated schemas.</p>
           </div>
-
-          {/* Stage 4: Multi-Agent Orchestration */}
-          <div className="p-4 rounded-xl border border-emerald-300 bg-emerald-50/20 space-y-3 relative group shadow-xs">
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-xs">
-              04
-            </div>
-            <div>
-              <div className="text-sm font-semibold text-slate-900">Multi-Agent Swarm</div>
-              <p className="text-xs text-slate-500 mt-1">
-                Collaborative autonomous agents: Scope & Deliverables, Risk Forecasting, and Blocker & Action Items.
-              </p>
-            </div>
-            <div className="text-xs text-emerald-800 bg-emerald-100 px-2.5 py-1 rounded font-semibold border border-emerald-300 inline-block">
-              Active in Milestone 2
-            </div>
+          <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/30 space-y-2">
+            <div className="w-7 h-7 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold text-xs">04</div>
+            <div className="text-sm font-semibold text-slate-900">Health & RAG Assistant</div>
+            <p className="text-xs text-slate-500">Deterministic Health Scoring (40/35/25) + Project-isolated Conversational RAG Assistant.</p>
           </div>
         </div>
       </div>
 
-      {/* Multi-Agent Architecture Specifications */}
+      {/* Specialized Agent Specifications */}
       <div className="space-y-4">
-        <div>
-          <h3 className="text-base font-bold text-slate-900">Specialized Project Intelligence Agents</h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Architectural blueprints, input/output schemas, prompt strategies, and inter-agent topologies.
-          </p>
-        </div>
+        <h3 className="text-base font-bold text-slate-900">Agent Specifications & Data Contracts</h3>
 
-        {/* Agent Selector Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
           {agents.map((agent) => {
             const isActive = selectedAgent?.agent_id === agent.agent_id;
@@ -135,11 +236,10 @@ export const SystemArchitectureView: React.FC = () => {
               <button
                 key={agent.agent_id}
                 onClick={() => setActiveAgentId(agent.agent_id)}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 ${
-                  isActive
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer ${isActive
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                  }`}
               >
                 <Cpu className="w-3.5 h-3.5" />
                 <span>{agent.name}</span>
@@ -148,111 +248,58 @@ export const SystemArchitectureView: React.FC = () => {
           })}
         </div>
 
-        {/* Selected Agent Specification Detail */}
         {selectedAgent && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-6 space-y-6">
-            {/* Header */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h4 className="text-base font-bold text-slate-900">{selectedAgent.name}</h4>
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
                     Role: {selectedAgent.role}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                  {selectedAgent.description}
-                </p>
+                <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">{selectedAgent.description}</p>
               </div>
-              <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-md border border-emerald-200 self-start sm:self-auto">
+              <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-md border border-emerald-200 self-start">
                 {selectedAgent.status}
               </div>
             </div>
 
-            {/* Grid of details */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Core Responsibilities */}
-              <div className="space-y-3">
-                <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">
-                  Core Responsibilities
-                </span>
-                <ul className="space-y-2 text-xs text-slate-600">
+              <div className="space-y-2.5">
+                <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">Core Responsibilities</span>
+                <ul className="space-y-1.5 text-xs text-slate-600">
                   {selectedAgent.responsibilities.map((r, i) => (
                     <li key={i} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                       <span>{r}</span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              {/* Input Artifacts & Inter-Agent Interactions */}
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">
-                    Target Input Artifacts
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedAgent.input_artifacts.map((artifact, i) => (
-                      <span
-                        key={i}
-                        className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200"
-                      >
-                        {artifact}
-                      </span>
-                    ))}
-                  </div>
+              <div className="space-y-3">
+                <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">Target Artifacts & Flow</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedAgent.input_artifacts.map((artifact, i) => (
+                    <span key={i} className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200">
+                      {artifact}
+                    </span>
+                  ))}
                 </div>
-
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">
-                    Inter-Agent Interaction Flow
-                  </span>
-                  <ul className="space-y-1.5 text-xs text-slate-600">
-                    {selectedAgent.interactions.map((inter, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                        <span>{inter}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <ul className="space-y-1 text-xs text-slate-600 pt-1">
+                  {selectedAgent.interactions.map((inter, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <span>{inter}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
 
-            {/* RAG Retrieval Strategy */}
             <div className="space-y-2 pt-2 border-t border-slate-100">
-              <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">
-                RAG Query Patterns & Vector Strategy
-              </span>
-              <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-2">
-                <div className="flex items-center gap-4 text-slate-600">
-                  <span>
-                    Top-K Retrieval: <strong>{selectedAgent.rag_retrieval_strategy.top_k} chunks</strong>
-                  </span>
-                  <span>
-                    Filter Formats:{' '}
-                    <strong>{selectedAgent.rag_retrieval_strategy.filter_types.join(', ')}</strong>
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-xs text-slate-500 block font-medium">Query Expansion Templates:</span>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedAgent.rag_retrieval_strategy.query_patterns.map((p, idx) => (
-                      <code key={idx} className="bg-white px-2 py-1 rounded border border-slate-200 text-slate-800 text-xs font-mono">
-                        "{p}"
-                      </code>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Output Schema Contract */}
-            <div className="space-y-2 pt-2 border-t border-slate-100">
-              <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">
-                Formal Output Data Contract (Pydantic Schema)
-              </span>
+              <span className="text-xs font-semibold text-slate-900 uppercase tracking-wider block">Output Schema</span>
               <pre className="bg-slate-900 text-slate-100 p-4 rounded-xl text-xs font-mono overflow-x-auto leading-relaxed">
                 {JSON.stringify(selectedAgent.output_schema, null, 2)}
               </pre>

@@ -1,6 +1,6 @@
 import os
 from typing import List, Optional
-from fastapi import APIRouter, UploadFile, File, HTTPException, status
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
 from fastapi.responses import FileResponse
 from app.models.document import DocumentMetadata, DocumentUploadResponse, DocumentDetailResponse
 from app.services.document_manager import document_manager
@@ -10,7 +10,8 @@ router = APIRouter(prefix="/documents", tags=["Documents"])
 @router.post("/upload", response_model=DocumentUploadResponse, status_code=status.HTTP_200_OK)
 async def upload_documents(
     files: Optional[List[UploadFile]] = File(None),
-    file: Optional[UploadFile] = File(None)
+    file: Optional[UploadFile] = File(None),
+    project_id: str = Form("default")
 ):
     """Upload multiple project documents (PDF, DOCX, CSV, TXT, XLSX, MD, JSON) and process them through the RAG pipeline."""
     all_files: List[UploadFile] = []
@@ -30,7 +31,8 @@ async def upload_documents(
             content = await f.read()
             metadata = document_manager.save_and_process(
                 file_content=content,
-                original_filename=f.filename or "uploaded_file"
+                original_filename=f.filename or "uploaded_file",
+                project_id=project_id or "default"
             )
             if metadata.status.value == "failed":
                 failed.append({
@@ -55,9 +57,9 @@ async def upload_documents(
     )
 
 @router.get("", response_model=List[DocumentMetadata])
-def list_documents():
-    """Retrieve all ingested documents with current processing statuses and metadata."""
-    return document_manager.list_documents()
+def list_documents(project_id: Optional[str] = None):
+    """Retrieve all ingested documents with current processing statuses and metadata, optionally filtered by project."""
+    return document_manager.list_documents(project_id=project_id)
 
 @router.get("/{doc_id}", response_model=DocumentDetailResponse)
 def get_document_details(doc_id: str):

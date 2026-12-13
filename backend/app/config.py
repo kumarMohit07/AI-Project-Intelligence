@@ -19,12 +19,22 @@ class Settings(BaseSettings):
     METADATA_DIR: str = str(BASE_DIR / "data" / "metadata")
     CHROMA_PERSIST_DIR: str = str(BASE_DIR / "data" / "chroma_db")
     AGENT_RESULTS_DIR: str = str(BASE_DIR / "data" / "agent_results")
+    PROJECTS_DIR: str = str(BASE_DIR / "data" / "projects")
+    DOCUMENTATION_DIR: str = str(BASE_DIR / "data" / "documentation")
+    HEALTH_DIR: str = str(BASE_DIR / "data" / "health")
+    CONVERSATIONS_DIR: str = str(BASE_DIR / "data" / "conversations")
+    AGENT_LOGS_DIR: str = str(BASE_DIR / "data" / "agent_logs")
     MAX_FILE_SIZE_MB: int = 25
     ALLOWED_EXTENSIONS: List[str] = [
         ".pdf", ".docx", ".doc", ".csv", ".txt", ".xlsx", ".xls", ".md", ".markdown", ".json", ".log"
     ]
 
-    @field_validator("STORAGE_DIR", "UPLOAD_DIR", "METADATA_DIR", "CHROMA_PERSIST_DIR", "AGENT_RESULTS_DIR", mode="after")
+    @field_validator(
+        "STORAGE_DIR", "UPLOAD_DIR", "METADATA_DIR", "CHROMA_PERSIST_DIR",
+        "AGENT_RESULTS_DIR", "PROJECTS_DIR", "DOCUMENTATION_DIR",
+        "HEALTH_DIR", "CONVERSATIONS_DIR", "AGENT_LOGS_DIR",
+        mode="after"
+    )
     @classmethod
     def resolve_to_absolute_path(cls, v: str) -> str:
         p = Path(v)
@@ -60,3 +70,8 @@ os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 os.makedirs(settings.METADATA_DIR, exist_ok=True)
 os.makedirs(settings.CHROMA_PERSIST_DIR, exist_ok=True)
 os.makedirs(settings.AGENT_RESULTS_DIR, exist_ok=True)
+os.makedirs(settings.PROJECTS_DIR, exist_ok=True)
+os.makedirs(settings.DOCUMENTATION_DIR, exist_ok=True)
+os.makedirs(settings.HEALTH_DIR, exist_ok=True)
+os.makedirs(settings.CONVERSATIONS_DIR, exist_ok=True)
+os.makedirs(settings.AGENT_LOGS_DIR, exist_ok=True)
