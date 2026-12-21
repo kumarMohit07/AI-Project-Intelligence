@@ -29,6 +29,7 @@ export const ProjectHealthView: React.FC<ProjectHealthViewProps> = ({
   const [history, setHistory] = useState<HealthHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showWeights, setShowWeights] = useState(false);
   const [weights, setWeights] = useState<HealthWeights>({
     scope_clarity: 0.40,
@@ -42,6 +43,7 @@ export const ProjectHealthView: React.FC<ProjectHealthViewProps> = ({
 
   const loadHealth = async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const [h, hist] = await Promise.all([
         apiClient.getProjectHealth(projectId),
@@ -51,8 +53,9 @@ export const ProjectHealthView: React.FC<ProjectHealthViewProps> = ({
       if (h?.weights) setWeights(h.weights);
       setHistory(hist);
       onHealthUpdated?.(h);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch health:', err);
+      setErrorMsg(err?.message || 'Unable to load project health score from backend.');
     } finally {
       setLoading(false);
     }
@@ -60,18 +63,22 @@ export const ProjectHealthView: React.FC<ProjectHealthViewProps> = ({
 
   const handleRecalculate = async () => {
     setRecalculating(true);
+    setErrorMsg(null);
     try {
       const h = await apiClient.recalculateProjectHealth(projectId, weights);
       const hist = await apiClient.getProjectHealthHistory(projectId);
       setHealth(h);
+      if (h?.weights) setWeights(h.weights);
       setHistory(hist);
       onHealthUpdated?.(h);
     } catch (err: any) {
-      alert(`Recalculation failed: ${err.message}`);
+      setErrorMsg(err?.message || 'Project health recalculation failed.');
     } finally {
       setRecalculating(false);
     }
   };
+
+  const weightSum = weights.scope_clarity + weights.timeline_health + weights.blocker_health;
 
   const getBadgeStyle = (classification: string) => {
     if (classification === 'Healthy') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
@@ -147,38 +154,69 @@ export const ProjectHealthView: React.FC<ProjectHealthViewProps> = ({
               { key: 'scope_clarity' as const, label: 'Scope Clarity Weight' },
               { key: 'timeline_health' as const, label: 'Timeline Health Weight' },
               { key: 'blocker_health' as const, label: 'Blocker Health Weight' },
-            ].map((item) => (
-              <div key={item.key} className="space-y-1.5">
-                <div className="flex justify-between font-semibold text-slate-700">
-                  <span>{item.label}</span>
-                  <span className="font-mono text-blue-700">{(weights[item.key] * 100).toFixed(0)}%</span>
+            ].map((item) => {
+              const normalizedPct = weightSum > 0 ? Math.round((weights[item.key] / weightSum) * 100) : 0;
+              return (
+                <div key={item.key} className="space-y-1.5">
+                  <div className="flex justify-between font-semibold text-slate-700">
+                    <span>{item.label}</span>
+                    <span className="font-mono text-blue-700">{normalizedPct}% effective</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.80}
+                    step={0.05}
+                    value={weights[item.key]}
+                    onChange={(e) => setWeights({ ...weights, [item.key]: parseFloat(e.target.value) })}
+                    className="w-full accent-blue-600 cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={0.80}
-                  step={0.05}
-                  value={weights[item.key]}
-                  onChange={(e) => setWeights({ ...weights, [item.key]: parseFloat(e.target.value) })}
-                  className="w-full accent-blue-600 cursor-pointer"
-                />
-              </div>
-            ))}
+              );
+            })}
           </div>
           <div className="flex justify-end">
             <button
               onClick={handleRecalculate}
-              className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer shadow-xs"
+              disabled={recalculating}
+              className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-xs"
             >
-              Apply Weights & Recalculate
+              {recalculating ? 'Calculating...' : 'Apply Weights & Recalculate'}
             </button>
           </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            onClick={loadHealth}
+            className="px-3 py-1 rounded-lg bg-white border border-rose-200 font-semibold hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 
       {loading && !health ? (
         <div className="bg-white p-12 rounded-xl border border-slate-200 text-center text-sm text-slate-500">
           Evaluating project health metrics...
+        </div>
+      ) : !health ? (
+        <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-sm text-slate-500 space-y-3">
+          <p>Project health score is not loaded yet.</p>
+          <button
+            onClick={handleRecalculate}
+            disabled={recalculating}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${recalculating ? 'animate-spin' : ''}`} />
+            <span>Calculate Project Health</span>
+          </button>
         </div>
       ) : health && (
         <>

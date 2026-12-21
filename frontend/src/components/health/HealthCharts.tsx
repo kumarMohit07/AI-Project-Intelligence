@@ -636,3 +636,4 @@ export const HealthTrendLineChart: React.FC<HealthTrendLineChartProps> = ({ hist
     </div>
   );
 };
+

@@ -90,7 +90,8 @@ class ConversationalService:
             "sprint progress", "overdue", "blocker", "risk", "milestone",
             "responsible", "owner", "pending task", "action item", "next",
             "meeting notes", "requirements", "dependencies", "missing",
-            "improve project health", "documentation", "deliverable", "status"
+            "improve project health", "documentation", "deliverable", "status",
+            "objective", "changed", "latest", "resolved"
         ]
         return any(k in low for k in keywords)
 
@@ -103,10 +104,16 @@ class ConversationalService:
             expanded += " sprint progress update status behind schedule blockers tasks deliverables"
         elif "overdue" in low:
             expanded += " task_id due_date status blocked delayed progress"
+        elif "resolved" in low:
+            expanded += " blocker resolved cleared completed unblocked closed status"
         elif "blocker" in low or "blocking" in low:
             expanded += " blocker blocked credentials test environment pending approval"
         elif "risk" in low:
             expanded += " risk schedule concern high risk delay fallback dependencies"
+        elif "changed" in low or "latest" in low:
+            expanded += " update latest meeting notes change progress status revised"
+        elif "objective" in low or "goal" in low:
+            expanded += " objective goal charter executive summary scope deliverables"
         elif "next" in low or "responsible" in low or "owner" in low:
             expanded += " action items next actions owner assignee due_date"
 
@@ -467,13 +474,26 @@ class ConversationalService:
             except Exception:
                 pass
 
-        # Intent 1: Health Score / On Track / Why at Risk / Improve Health
-        if any(k in low for k in ["health score", "on track", "why is our project at risk", "why are we at risk", "improve project health", "project health"]):
+        # Intent 1: Health Score / On Track / Why at Risk / Improve Health / Score Change
+        if any(k in low for k in ["health score", "on track", "why is our project at risk", "why are we at risk", "improve project health", "project health", "score changed", "health changed"]):
             if health and health.overall_score is not None:
                 facts.append(
                     f"**Overall Project Health Score:** **{health.overall_score}/100 ({health.classification})**"
                     + (" *(Provisional)*" if health.is_provisional else "")
                 )
+                try:
+                    from app.services.health_scoring_service import health_scoring_service
+                    h_hist = health_scoring_service.get_history(project_id)
+                    if len(h_hist) >= 2 and h_hist[-2].overall_score is not None:
+                        prev_s = h_hist[-2].overall_score
+                        curr_s = health.overall_score
+                        delta = round(curr_s - prev_s, 1)
+                        sign = "+" if delta > 0 else ""
+                        facts.append(
+                            f"**Recent Score Change:** Changed from **{prev_s}/100 ({h_hist[-2].classification})** to **{curr_s}/100 ({health.classification})** (`{sign}{delta}` pts) after workspace updates."
+                        )
+                except Exception:
+                    pass
                 facts.append(
                     f"**Dimension Breakdown:** Scope Clarity = **{health.scope_clarity.score}/100** (weight {int(health.weights.scope_clarity*100)}%), "
                     f"Timeline Health = **{health.timeline_health.score}/100** (weight {int(health.weights.timeline_health*100)}%), "
@@ -517,13 +537,33 @@ class ConversationalService:
                 for r_rec in analysis.risk.recommendations[:3]:
                     recs.append(r_rec)
 
-        # Intent 4: Blockers & Dependencies
-        if any(k in low for k in ["blocker", "block", "dependenc"]):
+        # Intent 4: Blockers, Resolved Blockers & Dependencies
+        if any(k in low for k in ["blocker", "block", "dependenc", "resolved"]):
+            if "resolved" in low:
+                resolved_lines: List[str] = []
+                for c in all_chunks:
+                    safe_c = self._sanitize_untrusted_text(c.content)
+                    for ln in safe_c.splitlines():
+                        ln_s = ln.strip()
+                        if ln_s and any(w in ln_s.lower() for w in ["resolved", "unblocked", "cleared", "closed", "completed"]):
+                            if any(w in ln_s.lower() for w in ["blocker", "blk", "issue", "credential", "environment", "approval", "dependency", "status"]):
+                                resolved_lines.append(f"• {ln_s} *(Source: {c.document_name})*")
+                if resolved_lines:
+                    facts.append("**Resolved / Completed Blocker & Dependency Evidence:**")
+                    facts.extend(list(dict.fromkeys(resolved_lines))[:5])
+                elif analysis and analysis.blockers and analysis.blockers.action_items:
+                    done_items = [a for a in analysis.blockers.action_items if "completed" in a.status.lower()]
+                    if done_items:
+                        facts.append(f"**Completed Tasks/Actions ({len(done_items)}):**")
+                        for a in done_items[:4]:
+                            facts.append(f"• **[{a.action_id}] {a.task}** — Status: **{a.status}** *(Source: {a.source})*")
             if analysis and analysis.blockers and analysis.blockers.blockers:
-                facts.append(f"**Active Project Blockers ({len(analysis.blockers.blockers)}):**")
+                facts.append(f"**Unresolved / Active Project Blockers ({len(analysis.blockers.blockers)}):**")
                 for b in analysis.blockers.blockers[:6]:
                     src = ", ".join(b.sources) if b.sources else "Project Docs"
                     facts.append(f"• **[{b.blocker_id}] {b.title}** ({b.severity}): {b.description} *(Source: {src})*")
+            elif "resolved" in low and not facts:
+                facts.append("**Unresolved / Active Project Blockers:** 0 active blockers reported in the latest analysis.")
             if analysis and analysis.risk and analysis.risk.dependency_gaps:
                 facts.append("**Critical Dependencies & Gaps:**")
                 for dg in analysis.risk.dependency_gaps[:4]:
@@ -552,9 +592,9 @@ class ConversationalService:
                 incomplete_deliv = [d for d in analysis.scope.deliverables]
                 facts.append(f"**Tracked Deliverables:** {len(incomplete_deliv)} deliverables baseline documented across `{analysis.scope.project_name}`.")
 
-        # Intent 7: Summarize Meeting Notes
-        if "meeting" in low:
-            mtg_chunks = [c for c in all_chunks if "meeting" in c.document_name.lower() or "meetin" in c.document_name.lower() or "meeting notes" in c.content.lower()]
+        # Intent 7: Summarize Latest Meeting Notes / Latest Updates
+        if any(k in low for k in ["meeting", "changed", "latest"]):
+            mtg_chunks = [c for c in all_chunks if any(t in c.document_name.lower() for t in ["meeting", "meetin", "update", "standup", "progress"]) or "meeting notes" in c.content.lower()]
             target = mtg_chunks or chunks
             for c in target[:4]:
                 safe = self._sanitize_untrusted_text(c.content)
@@ -562,10 +602,14 @@ class ConversationalService:
                 for ln in lines[:4]:
                     facts.append(f"• {ln} *(Source: {c.document_name})*")
 
-        # Intent 8: Summarize Requirements / Scope
-        if any(k in low for k in ["requirement", "srs", "scope", "goal"]):
+        # Intent 8: Summarize Objectives, Requirements & Scope
+        if any(k in low for k in ["requirement", "srs", "scope", "goal", "objective"]):
             if analysis and analysis.scope:
                 facts.append(f"**Project:** {analysis.scope.project_name} — {analysis.scope.project_summary}")
+                if analysis.scope.goals:
+                    facts.append("**Project Objectives & Goals:**")
+                    for g in analysis.scope.goals[:6]:
+                        facts.append(f"• {g}")
                 if analysis.scope.scope.included:
                     facts.append("**Key Requirements / In-Scope Features:**")
                     for inc in analysis.scope.scope.included[:8]:

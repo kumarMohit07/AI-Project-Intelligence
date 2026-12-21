@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import threading
 from datetime import datetime
 from typing import List, Optional, Dict, Any, Tuple
 from app.config import settings
@@ -24,6 +25,15 @@ class HealthScoringService:
     def __init__(self):
         self.storage_dir = settings.HEALTH_DIR
         os.makedirs(self.storage_dir, exist_ok=True)
+        self._locks_guard = threading.Lock()
+        self._project_locks: Dict[str, threading.Lock] = {}
+
+    def _get_lock(self, project_id: str) -> threading.Lock:
+        key = project_id or "default"
+        with self._locks_guard:
+            if key not in self._project_locks:
+                self._project_locks[key] = threading.Lock()
+            return self._project_locks[key]
 
     def _health_path(self, project_id: str) -> str:
         safe_id = "".join(c for c in (project_id or "default") if c.isalnum() or c in "-_")
@@ -46,7 +56,15 @@ class HealthScoringService:
                     return ProjectHealthScore.model_validate(json.load(f))
             except Exception:
                 pass
-        return self.recalculate_health(project_id=project_id, save_history=True)
+
+        with self._get_lock(project_id):
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        return ProjectHealthScore.model_validate(json.load(f))
+                except Exception:
+                    pass
+            return self._recalculate_unlocked(project_id=project_id, save_history=True)
 
     def get_history(self, project_id: str = "default") -> List[HealthHistoryEntry]:
         path = self._history_path(project_id)
@@ -61,6 +79,21 @@ class HealthScoringService:
 
     def _append_history(self, project_id: str, health: ProjectHealthScore):
         history = self.get_history(project_id)
+        if history:
+            last = history[-1]
+            if (
+                last.overall_score == health.overall_score
+                and last.scope_clarity_score == health.scope_clarity.score
+                and last.timeline_health_score == health.timeline_health.score
+                and last.blocker_health_score == health.blocker_health.score
+            ):
+                try:
+                    delta_s = abs((datetime.fromisoformat(health.calculated_at) - datetime.fromisoformat(last.timestamp)).total_seconds())
+                    if delta_s < 2.0:
+                        return
+                except Exception:
+                    pass
+
         entry = HealthHistoryEntry(
             timestamp=health.calculated_at,
             overall_score=health.overall_score,
@@ -123,6 +156,28 @@ class HealthScoringService:
         analysis: Optional[CombinedAnalysisResponse] = None,
         save_history: bool = True
     ) -> ProjectHealthScore:
+        if analysis is not None:
+            return self._recalculate_unlocked(
+                project_id=project_id,
+                weights=weights,
+                analysis=analysis,
+                save_history=save_history,
+            )
+        with self._get_lock(project_id):
+            return self._recalculate_unlocked(
+                project_id=project_id,
+                weights=weights,
+                analysis=None,
+                save_history=save_history,
+            )
+
+    def _recalculate_unlocked(
+        self,
+        project_id: str = "default",
+        weights: Optional[HealthWeights] = None,
+        analysis: Optional[CombinedAnalysisResponse] = None,
+        save_history: bool = True
+    ) -> ProjectHealthScore:
         from app.services.document_manager import document_manager
         from app.agents.orchestrator import orchestrator
 
@@ -136,8 +191,10 @@ class HealthScoringService:
         doc_ids = [d.id for d in docs]
         if analysis is None:
             analysis = orchestrator.get_results(project_id)
-            if not analysis or not (analysis.scope and analysis.risk and analysis.blockers):
-                analysis = orchestrator.run_all(project_id=project_id, document_ids=doc_ids, force_refresh=False)
+            status_info = orchestrator.get_status(project_id)
+            is_stale = bool(status_info.get("is_stale"))
+            if not analysis or is_stale or not (analysis.scope and analysis.risk and analysis.blockers):
+                analysis = orchestrator.run_all(project_id=project_id, document_ids=doc_ids, force_refresh=True)
 
         scope = analysis.scope
         risk = analysis.risk
@@ -384,11 +441,11 @@ class HealthScoringService:
 
         overdue_tasks = 0
         for a in action_items:
-            if "completed" in a.status.lower():
+            if "completed" in a.status.lower() or "done" in a.status.lower():
                 continue
             dl = (a.deadline or "").strip()
             parsed_dl = None
-            for fmt in ("%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%B %d, %Y"):
+            for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d %b %Y", "%d %B %Y", "%B %d, %Y", "%m/%d/%Y", "%d/%m/%Y", "%d-%m-%Y"):
                 try:
                     parsed_dl = datetime.strptime(dl, fmt).date()
                     break

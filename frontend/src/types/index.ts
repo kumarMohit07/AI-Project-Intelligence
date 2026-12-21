@@ -11,13 +11,20 @@ export interface DocumentMetadata {
   file_size_bytes: number;
   file_size_readable: string;
   upload_timestamp: string;
+  updated_at?: string | null;
   status: ProcessingStatus;
+  processing_stage?: string;
   error_message?: string | null;
   page_count?: number | null;
   word_count: number;
   chunk_count: number;
   file_hash: string;
   extracted_summary_preview?: string | null;
+  version?: number;
+  is_latest?: boolean;
+  supersedes_doc_id?: string | null;
+  superseded_by_doc_id?: string | null;
+  upload_outcome?: 'new' | 'duplicate_skipped' | 'updated_version' | 'retried' | 'failed' | string;
 }
 
 export interface DocumentChunk {
@@ -44,6 +51,12 @@ export interface DocumentUploadResponse {
   failed: Array<{ filename: string; error: string }>;
   total_processed: number;
   message: string;
+  skipped_duplicates?: DocumentMetadata[];
+  updated_versions?: DocumentMetadata[];
+  kb_updated?: boolean;
+  kb_last_updated_at?: string | null;
+  analysis_refresh_status?: string | null;
+  refresh_warnings?: string[];
 }
 
 export interface RetrievedChunk {
@@ -87,6 +100,19 @@ export interface KnowledgeBaseStats {
   storage_size_bytes: number;
   vector_dimension: number;
   embedding_model: string;
+  last_kb_updated_at?: string | null;
+  archived_versions_count?: number;
+}
+
+export interface PipelineStatusSummary {
+  project_id: string;
+  has_analysis: boolean;
+  status: string;
+  timestamp?: string | null;
+  kb_last_updated_at?: string | null;
+  is_stale?: boolean;
+  execution_time_ms?: number;
+  errors?: Record<string, string>;
 }
 
 export interface AgentSpecification {

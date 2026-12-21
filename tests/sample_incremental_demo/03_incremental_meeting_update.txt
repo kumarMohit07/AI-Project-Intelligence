@@ -1,0 +1,12 @@
+NOVA LOGISTICS PORTAL — INCREMENTAL MEETING NOTES & PROGRESS UPDATE
+Date: 2027-03-14
+
+1. Progress & What Changed Since Baseline Meeting:
+- Carrier webhook sandbox credentials (BLK-01) have been RESOLVED and provisioned by the logistics partner on 2027-03-14.
+- New Project Requirement FR-09: Add real-time SMS delay alert notifications for delayed regional shipments.
+- Audit logging rate-limit risk identified for high-volume SMS gateways during evening dispatch spikes.
+
+2. Current Pending Decisions & Action Items:
+- Action Item AI-201: Priya Nair to load-test the SMS alert queue before 2027-03-22.
+- Action Item AI-202: Rohan Mehta to deploy the webhook consumer with exponential backoff retry by 2027-03-19.
+- Pending Decision: Operations lead must sign off on the pilot SMS carrier vendor tier.

@@ -1,0 +1,5 @@
+task_id,task,owner,due_date,status,priority,notes
+T-101,Finalize SSO SAML metadata schema,Priya Nair,2027-03-08,Completed,High,Verified in staging
+T-102,Obtain carrier webhook sandbox credentials,Rohan Mehta,2027-03-10,Blocked,Urgent,BLOCKED: Waiting on partner portal API keys
+T-103,Implement invoice CSV reconciliation parser,Ananya Kapoor,2027-03-18,In Progress,High,Core parser 70% complete
+T-104,Configure automated E2E QA suite,Priya Nair,2027-03-25,Pending,Medium,Depends on webhook sandbox credentials

@@ -1,4 +1,4 @@
-# REST API Documentation (Milestones 1, 2 & 3)
+# REST API Documentation (Milestones 1, 2, 3 & 4)
 
 Base URL: `http://localhost:8000/api`
 
@@ -60,23 +60,24 @@ Base URL: `http://localhost:8000/api`
 | `POST` | `/api/agents/blockers/analyze` | Run Agent 3 independently. |
 | `POST` | `/api/agents/{agent_id}/run` | Run or retry any agent (`agent-01-scope`, `agent-02-risk`, `agent-03-blockers`, `agent-04-documentation`). |
 | `GET` | `/api/agents/status?project_id=default` | Operational status (`Idle`/`Running`/`Completed`/`Failed`), durations, processed docs, and run history for all 4 agents. |
-| `GET` | `/api/agents/status/{project_id}` | Combined pipeline readiness status + per-agent telemetry. |
+| `GET` | `/api/agents/status/{project_id}` | Combined pipeline readiness status, `kb_last_updated_at`, `is_stale` freshness flag, and per-agent telemetry. |
 | `GET` | `/api/agents/results/{project_id}` | Retrieve persisted combined multi-agent outputs. |
 | `GET` | `/api/agents/specifications` | Retrieve formal specifications for all 4 agents. |
 
 ---
 
-## 5. Documents, RAG & System Diagnostics (Preserved M1)
+## 5. Documents, Incremental Versioning, RAG & Diagnostics (M1 + M4)
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/documents/upload` | Multipart upload (`files` + `project_id`) into extraction, chunking, and ChromaDB indexing. |
-| `GET` | `/api/documents?project_id=default` | List ingested documents (optionally filtered by workspace). |
-| `GET` | `/api/documents/{doc_id}` | Inspect document metadata and text chunks. |
-| `DELETE` | `/api/documents/{doc_id}` | Delete document and purge ChromaDB vectors. |
+| `POST` | `/api/documents/upload` | Incremental multipart upload (`files`, `project_id`, `auto_refresh=true`) with SHA-256 duplicate skip (`skipped_duplicates`), modified-file versioning (`updated_versions`), transactional indexing, and optional 4-agent/health auto-refresh. |
+| `POST` | `/api/documents/{doc_id}/retry` | Retry failed document extraction, chunking, and vector indexing cleanly without duplicates (`auto_refresh=true`). |
+| `GET` | `/api/documents?project_id=default&include_archived=false` | List active workspace documents (set `include_archived=true` to inspect superseded versions). |
+| `GET` | `/api/documents/{doc_id}` | Inspect document metadata, version fields, and text chunks. |
+| `DELETE` | `/api/documents/{doc_id}` | Delete document, archived predecessor versions, ChromaDB vectors, and workspace caches when empty. |
 | `GET` | `/api/documents/{doc_id}/download` | Download raw uploaded file. |
 | `POST` | `/api/rag/query` | Milestone 1 direct RAG query endpoint. |
-| `GET` | `/api/rag/stats?project_id=default` | Knowledge base chunk & document statistics. |
+| `GET` | `/api/rag/stats?project_id=default` | Knowledge base chunk, document count, `last_kb_updated_at`, and archived version count. |
 | `POST` | `/api/rag/search-chunks` | Raw vector similarity search endpoint. |
 | `GET` | `/api/system/health` | System, disk, ChromaDB, and LLM provider health check. |
 | `GET` | `/api/system/config` | Public configuration metadata. |

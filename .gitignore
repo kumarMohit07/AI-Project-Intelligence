@@ -13,11 +13,18 @@ dist/
 # Unit test / coverage reports & caches
 .pytest_cache/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
 .mypy_cache/
 .ruff_cache/
 .cache/
 tests/sample_documents/
+tests/m*_snapshot.json
+tests/m*_results.json
+test_report*.json
+playwright-report/
+.playwright/
 
 # Environment & credential files
 .env
@@ -46,6 +53,7 @@ node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -86,6 +94,11 @@ temp/
 *.bak
 exports/
 reports/
+*.xlsx
+*.xls
+*.pdf
+*.docx
+Final_Excel_Templates/
 
 # OS, Editor & Private AI IDE Session files
 .DS_Store

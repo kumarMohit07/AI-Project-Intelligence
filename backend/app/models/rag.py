@@ -39,3 +39,5 @@ class KnowledgeBaseStats(BaseModel):
     storage_size_bytes: int
     vector_dimension: int
     embedding_model: str
+    last_kb_updated_at: Optional[str] = None
+    archived_versions_count: int = 0

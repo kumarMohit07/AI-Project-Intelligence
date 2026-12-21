@@ -1,6 +1,6 @@
 # AI Project Intelligence & Risk Advisor
 
-[![Milestones](https://img.shields.io/badge/Milestones-1%2C%202%20%26%203%20Completed-brightgreen.svg)]()
+[![Milestones](https://img.shields.io/badge/Milestones-1%2C%202%2C%203%20%26%204%20Completed-brightgreen.svg)]()
 [![Backend](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203-blue.svg)]()
 [![Frontend](https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript%20%7C%20Tailwind%20CSS-61dafb.svg)]()
 [![Vector Store](https://img.shields.io/badge/Vector%20Store-ChromaDB%20Persistent-red.svg)]()
@@ -26,6 +26,7 @@ This platform ingests these heterogeneous files into workspace-isolated stores, 
    - [Intelligence Module: Dynamic Project Health Scoring](#intelligence-module-dynamic-project-health-scoring)
    - [RAG Assistant: Conversational Project Intelligence Assistant](#rag-assistant-conversational-project-intelligence-assistant)
    - [Agent Orchestrator, Execution Telemetry & Fault Isolation](#agent-orchestrator-execution-telemetry--fault-isolation)
+   - [Incremental Document Upload, Versioning & Rollback (Milestone 4)](#incremental-document-upload-versioning--rollback-milestone-4)
 5. [Core Features & System Capabilities](#5-core-features--system-capabilities)
 6. [Frontend UI & Interactive Views](#6-frontend-ui--interactive-views)
 7. [Installation & Local Setup](#7-installation--local-setup)
@@ -45,10 +46,10 @@ This platform ingests these heterogeneous files into workspace-isolated stores, 
 - **Hallucination Risk**: Standard generative AI often invents deadlines, team members, or feature status when summarizing project documents.
 
 ### The Solution
-- **Multi-Format Ingestion & Workspace Isolation**: Ingests PDF, DOCX, CSV, XLSX, TXT, MD, and JSON files with format validation, SHA-256 deduplication, and strict per-project workspace isolation (`default` and custom project workspaces).
-- **Grounded Semantic Retrieval (RAG)**: Uses dense semantic embeddings (`all-MiniLM-L6-v2`) in a persistent ChromaDB vector store filtered by workspace document identifiers.
-- **4-Agent Synthesis + Documentation Automation**: Coordinates four dedicated agents across Scope, Risk, Blockers, and Documentation Generation (User Stories, Risk Register, Action Items, Missing Documentation, and CSV/PDF export).
-- **Dynamic Health & Conversational Intelligence**: Computes deterministic Project Health Scores across Scope Clarity, Timeline Risk, and Blocker Count, paired with a validated RAG Conversational Assistant with prompt-injection sanitization.
+- **Multi-Format Ingestion & Incremental Workspace Updates**: Ingests PDF, DOCX, CSV, XLSX, TXT, MD, and JSON files incrementally into isolated project workspaces (`default` and custom workspaces) without clearing existing ChromaDB vectors. Uses SHA-256 content-hash deduplication to skip identical re-uploads, safe version chains (`v1 -> v2`) for modified files, transactional rollback on failure, and one-click retry recovery.
+- **Grounded Semantic Retrieval (RAG)**: Uses dense semantic embeddings (`all-MiniLM-L6-v2`) in a persistent ChromaDB vector store filtered strictly by active (`is_latest`) workspace document identifiers.
+- **4-Agent Synthesis + Documentation Automation**: Coordinates four dedicated agents across Scope, Risk, Blockers, and Documentation Generation (User Stories, Risk Register, Action Items, Missing Documentation, and CSV/PDF export), with automatic or on-demand refresh and stale-result detection.
+- **Dynamic Health Scoring & Interactive Insights Dashboard**: Presents health breakdowns (Scope Clarity, Timeline Health, Blocker Health), SVG radar and trend graphs, severity-classified risks, deduplicated action items, and scope summaries in **Executive Overview**, paired with a validated RAG Conversational Assistant.
 - **Strict Grounding Guardrails**: Extracts from verbatim evidence in uploaded documents. If an attribute, owner, or deadline is not documented, it explicitly marks it as *"Not specified"* rather than guessing.
 - **Zero-Cloud Requirement**: Works 100% offline using local extractive intelligence and local ONNX embeddings. Optional Google Gemini, OpenAI, or Ollama integrations are supported via `.env`.
 
@@ -85,10 +86,10 @@ flowchart TD
     end
 
     subgraph Frontend["5. React 19 Frontend Dashboard"]
-        V1["Executive Overview & Workspaces"]
-        V2["Documents & Ingestion Center"]
-        V3["AI Analysis (4-Tab Agent & Docs UI)"]
-        V4["Project Health & Intelligence Assistant"]
+        V1["Executive Overview (Insights & Risk Dashboard)"]
+        V2["Workspaces & Incremental Documents (Retry & Versioning)"]
+        V3["AI Project Analysis (4-Tab Agent & Docs UI)"]
+        V4["Project Health (Radar & Trend Graphs) & Assistant"]
         V5["Agent Management & Settings"]
     end
 
@@ -132,32 +133,40 @@ Ai Project Intelligence/
 │       │   ├── extractor.py, chunker.py, vector_store.py, document_manager.py, rag_service.py, llm_service.py
 │       │   ├── project_service.py       # Workspace registry & metadata persistence (M3)
 │       │   ├── documentation_service.py # Documentation persistence, manual-edit guard & CSV/PDF export (M3)
-│       │   ├── health_scoring_service.py# Deterministic 3-dimension scoring & trend snapshots (M3)
-│       │   └── conversational_service.py# Project-isolated RAG Q&A & injection defense (M3)
+│       │   ├── health_scoring_service.py# Deterministic 3-dimension scoring, locking & trend snapshots (M3/M4)
+│       │   └── conversational_service.py# Project-isolated RAG Q&A, M4 version/delta synthesis & injection defense (M3/M4)
 │       ├── config.py                    # Absolute storage paths, RAG parameters & LLM provider settings
 │       └── main.py                      # FastAPI application, routers & built SPA serving
 ├── frontend/src/
-│   ├── api/client.ts                    # Typed API client for all M1/M2/M3 endpoints
+│   ├── api/client.ts                    # Typed API client for all M1–M4 endpoints
 │   ├── types/index.ts                   # Shared TypeScript interfaces
 │   └── components/
 │       ├── layout/                      # Header (workspace switcher) & Sidebar navigation
-│       ├── dashboard/DashboardView.tsx  # Executive Overview + AI Analysis quick-launch cards
+│       ├── dashboard/DashboardView.tsx  # Project Insights & Risk Summary Dashboard (M4)
 │       ├── workspaces/WorkspacesView.tsx# Isolated project workspaces & portfolio health
-│       ├── documents/DocumentsView.tsx  # Multi-file upload, chunk modal & deletion
-│       ├── analysis/ProjectAnalysisView.tsx        # Unified 4-tab AI Analysis suite
+│       ├── documents/DocumentsView.tsx  # Incremental upload, versioning, retry & chunk inspection (M4)
+│       ├── analysis/ProjectAnalysisView.tsx        # Unified 4-tab AI Project Analysis suite
 │       ├── documentation/DocumentationCenterView.tsx# User Stories, Risk Register & Action Items tab
-│       ├── health/ProjectHealthView.tsx            # Health gauge, dimension weights & trend chart
+│       ├── health/
+│       │   ├── ProjectHealthView.tsx    # Health gauge, live normalized weight sliders & trend snapshots
+│       │   └── HealthCharts.tsx         # SVG Radar, Weighted Contribution & Trend Line charts
 │       ├── assistant/IntelligenceAssistantView.tsx # RAG chat UI, evidence cards & history
 │       ├── architecture/SystemArchitectureView.tsx # Agent Management telemetry, logs & diagrams
 │       └── settings/SettingsView.tsx               # Storage & provider configuration status
 ├── tests/
 │   ├── test_milestone1.py               # Ingestion, chunking, ChromaDB & RAG retrieval tests
 │   ├── test_milestone2.py               # Agents 1–3, scoring & orchestrator caching tests
-│   └── test_milestone3.py               # Agent 4, Health Scoring & 20-Q Assistant validation suite
-├── data/                                # Gitignored runtime persistence (uploads, chroma_db, projects, health, docs, logs)
+│   ├── test_milestone3.py               # Agent 4, Health Scoring & 20-Q Assistant validation suite
+│   ├── test_milestone4.py               # Incremental upload, versioning, rollback & M4 E2E suite
+│   └── sample_incremental_demo/         # Sanitized fixtures for Milestone 4 final demonstration
+├── data/                                # Gitignored runtime persistence (uploads, chroma_db, metadata/{pid}_kb_state.json, projects, health, docs, logs)
 ├── API_DOCUMENTATION.md
 ├── MILESTONE_3_IMPLEMENTATION.md
 ├── MILESTONE_3_TEST_REPORT.md
+├── MILESTONE_4_IMPLEMENTATION.md
+├── MILESTONE_4_TEST_REPORT.md
+├── FINAL_PROJECT_REPORT.md
+├── FINAL_DEMONSTRATION_SCRIPT.md
 ├── SYSTEM_ARCHITECTURE.md
 └── run_dev.sh
 ```
@@ -257,7 +266,8 @@ The platform separates responsibilities into **four dedicated AI agents** (Scope
   - **Timeline Health (35%)**: Evaluates overdue tasks, critical blockers, sprint slippage, dependencies, and Risk Agent forecasts.
   - **Blocker Health (25%)**: Evaluates active/immediate blockers, pending decisions, and severity counts.
   - **Classifications**: `80–100` (**Healthy** — Green), `60–79` (**At Risk** — Amber), `0–59` (**Critical** — Red).
-  - **Missing-Evidence Handling**: Workspaces with zero documents explicitly report `Unavailable` (`overall_score = null`, provisional) instead of fabricating a healthy baseline. Partial evidence caps scores as provisional and records contributing factors, actionable recommendations, custom-weight recalculations, historical trend snapshots (`data/health/{project_id}_health_history.json`), and portfolio-level aggregation.
+  - **Missing-Evidence Handling**: Workspaces with zero documents explicitly report `Unavailable` (`overall_score = null`, provisional) instead of fabricating a healthy baseline. Partial evidence caps scores as provisional and records contributing factors, actionable recommendations, custom-weight recalculations (with live `% effective` normalization), historical trend snapshots (`data/health/{project_id}_health_history.json`), and portfolio-level aggregation.
+  - **Concurrency & Freshness Safeguards**: Per-project `threading.Lock` synchronization prevents duplicate parallel recalculations, back-to-back identical snapshots within 2 seconds are deduplicated, and `recalculate_health()` checks `is_stale` to automatically refresh stale agent outputs before scoring.
 
 ### RAG Assistant: Conversational Project Intelligence Assistant
 - **Classification**: Project-Isolated RAG Assistant (not an autonomous pipeline agent).
@@ -274,8 +284,27 @@ The platform separates responsibilities into **four dedicated AI agents** (Scope
 - **Source Module**: `backend/app/agents/orchestrator.py`
 - **Capabilities**:
   - **Individual or 4-Agent Pipeline Execution**: Run individual agents (`agent-01-scope`, `agent-02-risk`, `agent-03-blockers`, `agent-04-documentation`) or execute the full pipeline (`run_all`), automatically updating Documentation bundles and recalculating Project Health.
-  - **Fault Isolation**: If one agent encounters anomalous text, other agents complete normally and errors are captured in an `errors` dictionary and execution logs.
+  - **Fault Isolation**: If one agent encounters anomalous text or a timeout, `preserve_previous_on_failure=True` retains prior valid Scope/Risk/Blocker/Documentation artifacts while logging the specific error in `errors`.
   - **Persistence & Execution Logs**: Caches agent outputs in `data/agent_results/{project_id}_analysis.json` and records real execution states (`Idle`, `Running`, `Completed`, `Failed`, `Waiting`), start/end timestamps, durations, processed documents, and generated item counts in `data/agent_logs/{project_id}_logs.json`.
+  - **Freshness Tracking**: Compares `kb_last_updated_at` (`data/metadata/{project_id}_kb_state.json`) against `results.timestamp` to surface `is_stale` in `/api/agents/status/{project_id}` whenever new or modified documents arrive without `auto_refresh`.
+
+### Incremental Document Upload, Versioning & Rollback (Milestone 4)
+- **Source Modules**: `backend/app/services/document_manager.py`, `backend/app/api/endpoints/documents.py`
+- **Workflow**:
+
+```mermaid
+flowchart LR
+    U["Upload Files\n(PDF, DOCX, CSV, XLSX, TXT)"] --> V["Validate Extension,\nSize <= 25MB & Non-Empty"]
+    V --> H["Compute SHA-256 Hash\nWithin Workspace"]
+    H -->|"Exact Hash Match\non Active Doc"| SKIP["Skip Re-Embedding\n(duplicate_skipped)"]
+    H -->|"Same Filename,\nNew Hash"| VER["Create v(N+1) -> Index Chunks\n(Rollback if Error) -> Retire vN"]
+    H -->|"New File"| NEW["Index Chunks Incrementally\n(Preserve Prior KB)"]
+    VER & NEW --> KB["Update kb_last_updated_at"]
+    KB -->|"auto_refresh=true"| RUN["Refresh 4 Agents &\nRecalculate Project Health"]
+    KB -->|"auto_refresh=false"| STALE["Flag is_stale=true\nfor On-Demand Refresh"]
+```
+
+- **Failure Rollback & Retry**: If vector indexing fails during an update, newly added partial vectors are rolled back cleanly so the previous active version remains searchable, and `POST /api/documents/{doc_id}/retry` allows duplicate-free recovery.
 
 ---
 
@@ -305,16 +334,16 @@ The platform separates responsibilities into **four dedicated AI agents** (Scope
 
 The frontend provides 8 dedicated navigation views matching the sidebar:
 
-1. **Executive Overview** (`DashboardView.tsx`): KPI cards (`Project Health`, `High-Priority Risks`, `Active Blockers`, `Generated Docs`), direct **AI Analysis** quick-launch cards linking to all 4 agent modules, Knowledge Base coverage, and Workspace Documents table.
+1. **Executive Overview — Project Insights & Risk Summary Dashboard** (`DashboardView.tsx`): KPI summary cards, Project Health & Dimension Breakdown, Risk Summary with severity counts, owners & mitigations, Deduplicated Pending Action Items, Scope/Deliverables/Milestones summary, stale-result alerts (`Refresh Insights`), compact **AI Project Analysis** quick-launch cards, Document Types, and Uploaded Documents table.
 2. **Workspaces** (`WorkspacesView.tsx`): Create, switch, and delete isolated project workspaces with portfolio-level aggregated health summary.
-3. **Documents** (`DocumentsView.tsx`): Drag-and-drop multi-file upload zone, processing status indicators, document chunk inspection modal, file download, and vector deletion.
-4. **AI Analysis** (`ProjectAnalysisView.tsx` — Unified 4-Tab Suite):
+3. **Documents** (`DocumentsView.tsx`): Incremental multi-file upload zone with auto-refresh toggle, duplicate-skip & updated-version alerts, version badges, retry buttons for failed uploads, chunk inspection modal, file download, and deletion.
+4. **AI Project Analysis** (`ProjectAnalysisView.tsx` — Unified 4-Tab Suite):
    - Controls to run individual agents or execute the complete 4-agent pipeline across all uploaded workspace documents.
    - **Tab 1 (`1. Scope & Deliverables`)**: Objectives, scope boundaries matrix (in-scope, out-of-scope, unclear), milestones timeline, and deliverables list.
    - **Tab 2 (`2. Risk & Forecasting`)**: Circular 0–100 risk gauge, color-coded risk cards with verbatim evidence, dependency gaps, and mitigations.
    - **Tab 3 (`3. Blockers & Actions`)**: Active blockers with severity chips, filterable action items table, and pending decisions.
    - **Tab 4 (`4. Documentation Generation`)** (`DocumentationCenterView.tsx`): Searchable/filterable User Stories, Risk Register, and Action Items tabs with inline editing, manual-edit lock badges, regeneration, and CSV/PDF export.
-5. **Project Health** (`ProjectHealthView.tsx`): Overall score gauge, dimension breakdowns (Scope Clarity, Timeline Health, Blocker Health), configurable weight sliders, contributing factors, recommendations, and historical score trend snapshots.
+5. **Project Health** (`ProjectHealthView.tsx` & `HealthCharts.tsx`): Overall score gauge, 5-axis SVG Health Dimension Radar, Weighted Score Graph, dimension cards, configurable weight sliders, contributing factors, recommendations, and multi-series Health Score Trend chart.
 6. **Intelligence Assistant** (`IntelligenceAssistantView.tsx`): Workspace-scoped conversational RAG interface with suggested prompts, markdown responses, factual vs advisory sections, expandable source evidence cards, copy, regenerate, and clear conversation controls.
 7. **Agent Management** (`SystemArchitectureView.tsx`): Real-time execution statuses (`Idle`, `Running`, `Completed`, `Failed`, `Waiting`), execution durations, processed document counts, run logs, individual Run/Retry actions, and architecture diagrams.
 8. **Settings** (`SettingsView.tsx`): Inspection of storage directories, disk space, vector parameters, and LLM provider connection status.
@@ -450,7 +479,7 @@ OLLAMA_MODEL="llama3.2"
 | `GET` | `/api/projects/{project_id}` | Retrieve workspace metadata |
 | `DELETE` | `/api/projects/{project_id}` | Delete a custom workspace |
 | `GET` | `/api/projects/{project_id}/health` | Retrieve computed Project Health Score (`0–100` or `Unavailable`) and dimension breakdowns |
-| `POST` | `/api/projects/{project_id}/health/recalculate` | Recalculate Project Health with optional custom weights and append historical snapshot |
+| `POST` | `/api/projects/{project_id}/health/recalculate` | Recalculate Project Health with optional custom weights (or empty body), refresh stale agent outputs if needed, and append historical snapshot |
 | `GET` | `/api/projects/{project_id}/health/history` | Retrieve historical health snapshots for trend tracking |
 | `GET` | `/api/projects/portfolio/health` | Aggregate health summary across evaluated workspaces |
 
@@ -485,20 +514,21 @@ OLLAMA_MODEL="llama3.2"
 | `POST` | `/api/agents/analyze-all` | Executes all 4 agents (Scope, Risk, Blockers, Documentation) and triggers health recalculation |
 | `POST` | `/api/agents/{agent_id}/run` | Run or retry any specific agent (`agent-01-scope` .. `agent-04-documentation`) |
 | `GET` | `/api/agents/status` | Retrieves real execution states, durations, document counts, and run history logs |
-| `GET` | `/api/agents/status/{project_id}` | Retrieves workspace-specific pipeline readiness and agent telemetry |
+| `GET` | `/api/agents/status/{project_id}` | Retrieves workspace-specific pipeline readiness, `kb_last_updated_at`, `is_stale` flag, and agent telemetry |
 | `GET` | `/api/agents/results/{project_id}` | Retrieves persisted combined multi-agent analysis results |
 | `GET` | `/api/agents/specifications` | Retrieves blueprints and schemas for all 4 active agents |
 
-### Document & RAG Endpoints
+### Document & RAG Endpoints (M1 + M4)
 | HTTP | Path | Description |
 |---|---|---|
-| `POST` | `/api/documents/upload` | Upload and process multiple project files into a target `project_id` |
-| `GET` | `/api/documents` | List ingested documents (optionally filtered by `project_id`) |
-| `GET` | `/api/documents/{doc_id}` | Retrieve document chunks and inspection details |
-| `DELETE` | `/api/documents/{doc_id}` | Delete document and purge vector embeddings from ChromaDB |
+| `POST` | `/api/documents/upload` | Incremental upload (`files`, `project_id`, `auto_refresh=true`) with SHA-256 duplicate skip, modified versioning, rollback, and optional 4-agent/health auto-refresh |
+| `POST` | `/api/documents/{doc_id}/retry` | Retry failed document extraction and indexing cleanly without duplicates |
+| `GET` | `/api/documents` | List workspace documents (`project_id`, `include_archived=false`) |
+| `GET` | `/api/documents/{doc_id}` | Retrieve document metadata, version info, and chunk details |
+| `DELETE` | `/api/documents/{doc_id}` | Delete document, archived predecessor versions, and ChromaDB embeddings |
 | `GET` | `/api/documents/{doc_id}/download` | Download original uploaded document file |
 | `POST` | `/api/rag/query` | Perform grounded direct RAG query (Milestone 1) |
-| `GET` | `/api/rag/stats` | Real-time workspace-scoped vector store statistics |
+| `GET` | `/api/rag/stats` | Real-time workspace-scoped vector store statistics & `last_kb_updated_at` |
 | `POST` | `/api/rag/search-chunks` | Raw vector similarity chunk search |
 
 ### System & Diagnostics Endpoints
@@ -517,21 +547,33 @@ The project includes automated test suites covering document ingestion, vector r
 ```bash
 PYTHONPATH=backend backend/venv/bin/python tests/test_milestone1.py
 ```
-*Validates PDF, DOCX, CSV, XLSX, and TXT parsing, empty file handling, corrupted file safety, RAG semantic search, and hallucination rejection.*
+*Validates PDF (`191 words`, `2 chunks`), DOCX (`146 words`, `2 chunks`), CSV (`148 words`, `3 chunks`), and TXT (`183 words`, `3 chunks`) extraction, empty/corrupted file handling, RAG semantic search, and hallucination rejection (`10/10` passed in isolated storage when `tests/sample_documents/risk_and_budget_tracker.xlsx` fixture is seeded).*
 
 ### Run Milestone 2 Suite (Agents 1–3)
 ```bash
 PYTHONPATH=backend backend/venv/bin/python tests/test_milestone2.py
 ```
-*Validates Scope Agent extraction, Risk Agent scoring (0–100), Blocker Agent action item mapping, Orchestrator execution caching, and zero-document fault tolerance.*
+*Validates Scope Agent extraction, Risk Agent scoring (0–100), Blocker Agent action item mapping, Orchestrator execution caching, and zero-document fault tolerance (`5/5` passed in isolated storage with charter fixture).*
 
 ### Run Milestone 3 Suite (Agent 4, Health Scoring & 20-Q RAG Assistant Validation)
 ```bash
 PYTHONPATH=backend backend/venv/bin/python tests/test_milestone3.py
 ```
-*Validates Agent 4 User Stories / Risk Register / Action Items CRUD & CSV/PDF export, Health Scoring dimensions & custom weights, Conversational Assistant 20-question accuracy benchmark, prompt injection defense, cross-project isolation, and E2E API workflows.*
+*Validates Agent 4 User Stories / Risk Register / Action Items CRUD & CSV/PDF export, Health Scoring dimensions (`Unavailable`, `Healthy 91.5`, `At Risk 79.2`, `Critical 13.2`, custom weight recalculation), Conversational Assistant 20-question accuracy benchmark, prompt injection defense, cross-project isolation, and E2E API workflows.*
 
-Detailed verification outcomes are recorded in [MILESTONE_3_TEST_REPORT.md](MILESTONE_3_TEST_REPORT.md).
+### Run Milestone 4 Suite (Incremental Upload, Dashboard Integration & Final E2E Validation)
+```bash
+PYTHONPATH=backend backend/venv/bin/python tests/test_milestone4.py
+```
+*Validates multi-format incremental ingestion, SHA-256 duplicate skip, modified document versioning (`v1 -> v2 -> v3`), vector rollback & `/retry`, stale-KB health recalculation, manual-edit lock, partial agent failure preservation, 10 Milestone 4 assistant queries, cross-workspace isolation, and fresh restart persistence (**22 / 22 passed**).*
+
+### Frontend Type-Check & Production Build
+```bash
+cd frontend && npm run build
+```
+*Verifies TypeScript compilation (`tsc`, 0 errors) and Vite production bundle generation (`frontend/dist/`).*
+
+Detailed verification outcomes are recorded in [MILESTONE_3_TEST_REPORT.md](MILESTONE_3_TEST_REPORT.md) and [MILESTONE_4_TEST_REPORT.md](MILESTONE_4_TEST_REPORT.md). Final project deliverables: [MILESTONE_4_IMPLEMENTATION.md](MILESTONE_4_IMPLEMENTATION.md), [FINAL_PROJECT_REPORT.md](FINAL_PROJECT_REPORT.md), and the 6–8 minute [FINAL_DEMONSTRATION_SCRIPT.md](FINAL_DEMONSTRATION_SCRIPT.md).
 
 ---
 

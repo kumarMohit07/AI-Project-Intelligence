@@ -1,0 +1,6 @@
+task_id,task,owner,due_date,status,priority,notes
+T-101,Finalize SSO SAML metadata schema,Priya Nair,2027-03-08,Completed,High,Verified in staging
+T-102,Obtain carrier webhook sandbox credentials,Rohan Mehta,2027-03-10,Completed,Urgent,Resolved 2027-03-14; sandbox keys active
+T-103,Implement invoice CSV reconciliation parser,Ananya Kapoor,2027-03-18,Completed,High,Merged and verified
+T-104,Configure automated E2E QA suite,Priya Nair,2027-03-25,In Progress,High,Running against active sandbox
+T-105,Implement FR-09 real-time SMS delay alerts,Rohan Mehta,2027-03-26,In Progress,Medium,New requirement added in 2027-03-14 sync

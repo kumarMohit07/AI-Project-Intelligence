@@ -334,7 +334,8 @@ class AgentOrchestrator:
         self,
         project_id: str = "default",
         document_ids: Optional[List[str]] = None,
-        force_refresh: bool = False
+        force_refresh: bool = False,
+        preserve_previous_on_failure: bool = True
     ) -> CombinedAnalysisResponse:
         from app.services.documentation_service import documentation_service
         from app.services.health_scoring_service import health_scoring_service
@@ -343,10 +344,10 @@ class AgentOrchestrator:
         effective_id = self._get_effective_id(project_id, document_ids if (document_ids and len(document_ids) == 1) else None)
         start_time = time.time()
 
+        prev_cached = self.get_results(effective_id)
         if not force_refresh:
-            cached = self.get_results(effective_id)
-            if cached and cached.scope and cached.risk and cached.blockers:
-                return cached
+            if prev_cached and prev_cached.scope and prev_cached.risk and prev_cached.blockers:
+                return prev_cached
 
         errors: Dict[str, str] = {}
         scope_res: Optional[ScopeOutput] = None
@@ -417,6 +418,20 @@ class AgentOrchestrator:
             logger.error(f"Documentation Agent failed: {str(e)}")
             errors["documentation_agent"] = str(e)
             self._record_execution(project_id, "agent-04-documentation", "Failed", s4, (time.time() - t4) * 1000, len(scoped_ids), 0, error_message=str(e), execution_id=e4)
+
+        # Preserve last successful agent outputs if an incremental refresh step failed
+        if preserve_previous_on_failure and prev_cached:
+            if scope_res is None and prev_cached.scope is not None:
+                scope_res = prev_cached.scope
+            if risk_res is None and prev_cached.risk is not None:
+                risk_res = prev_cached.risk
+            if blocker_res is None and prev_cached.blockers is not None:
+                blocker_res = prev_cached.blockers
+            if doc_bundle is None and prev_cached.documentation is not None:
+                try:
+                    doc_bundle = DocumentationBundle.model_validate(prev_cached.documentation)
+                except Exception:
+                    pass
 
         # Combined Analysis Payload
         interim = CombinedAnalysisResponse(
@@ -512,14 +527,22 @@ class AgentOrchestrator:
         return breakdown
 
     def get_status(self, project_id: str = "default") -> Dict[str, Any]:
+        from app.services.document_manager import document_manager
         results = self.get_results(project_id)
         monitor_agents = self.get_agents_monitor_status(project_id)
+        kb_last_updated_at = document_manager.get_kb_last_updated_at(project_id)
+        is_stale = bool(
+            kb_last_updated_at
+            and (results is None or not results.timestamp or kb_last_updated_at > results.timestamp)
+        )
         if not results:
             return {
                 "project_id": project_id,
                 "has_analysis": False,
                 "status": "not_started",
                 "timestamp": None,
+                "kb_last_updated_at": kb_last_updated_at,
+                "is_stale": is_stale,
                 "agents": [a.model_dump(mode="json") for a in monitor_agents]
             }
         return {
@@ -527,6 +550,8 @@ class AgentOrchestrator:
             "has_analysis": True,
             "status": results.status,
             "timestamp": results.timestamp,
+            "kb_last_updated_at": kb_last_updated_at,
+            "is_stale": is_stale,
             "execution_time_ms": results.execution_time_ms,
             "has_scope": results.scope is not None,
             "has_risk": results.risk is not None,
@@ -550,6 +575,7 @@ class AgentOrchestrator:
         self._save_results(project_id, cached)
 
     def _save_results(self, project_id: str, results: CombinedAnalysisResponse):
+        os.makedirs(self.storage_dir, exist_ok=True)
         path = self._result_file_path(project_id)
         with open(path, "w", encoding="utf-8") as f:
             f.write(results.model_dump_json(indent=2))

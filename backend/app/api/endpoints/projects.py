@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Body
 from app.models.milestone3 import (
     ProjectWorkspace,
     ProjectWorkspaceSummary,
@@ -80,7 +80,7 @@ def get_project_health(project_id: str):
 
 
 @router.post("/{project_id}/health/recalculate", response_model=ProjectHealthScore)
-def recalculate_project_health(project_id: str, request: Optional[HealthRecalculateRequest] = None):
+def recalculate_project_health(project_id: str, request: Optional[HealthRecalculateRequest] = Body(default=None)):
     weights = request.weights if request else None
     return health_scoring_service.recalculate_health(project_id=project_id, weights=weights, save_history=True)
 

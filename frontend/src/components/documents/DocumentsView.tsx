@@ -18,7 +18,9 @@ import {
   AlertTriangle,
   CheckSquare,
   ArrowRight,
-  RefreshCw
+  RefreshCw,
+  RotateCcw,
+  Info
 } from 'lucide-react';
 import { DocumentMetadata, DocumentDetailResponse, CombinedAnalysisResponse } from '../../types';
 import { apiClient } from '../../api/client';
@@ -46,6 +48,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const [latestAnalysis, setLatestAnalysis] = useState<CombinedAnalysisResponse | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
+  const [refreshWarning, setRefreshWarning] = useState<string | null>(null);
+  const [autoRefreshOnUpload, setAutoRefreshOnUpload] = useState<boolean>(true);
+  const [uploadStage, setUploadStage] = useState<string | null>(null);
+  const [retryingDocId, setRetryingDocId] = useState<string | null>(null);
   const [detailModal, setDetailModal] = useState<DocumentDetailResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -99,21 +106,70 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     setIsUploading(true);
     setUploadError(null);
     setUploadSuccess(null);
+    setDuplicateNotice(null);
+    setRefreshWarning(null);
+    setUploadStage(
+      autoRefreshOnUpload
+        ? 'Uploaded → Validating & Deduplicating → Extracting & Embedding → Updating Agents & Health'
+        : 'Uploaded → Validating & Deduplicating → Extracting & Generating Embeddings'
+    );
 
     try {
-      const resp = await apiClient.uploadDocuments(fileList, projectId);
+      const resp = await apiClient.uploadDocuments(fileList, projectId, autoRefreshOnUpload);
       if (resp.failed.length > 0) {
         const errDetails = resp.failed.map((f) => `${f.filename}: ${f.error}`).join(' | ');
-        setUploadError(`Some files failed: ${errDetails}`);
+        setUploadError(`Some files failed safely without affecting existing knowledge base: ${errDetails}`);
+      }
+      if (resp.skipped_duplicates && resp.skipped_duplicates.length > 0) {
+        const dupNames = resp.skipped_duplicates.map((d) => `${d.filename} (v${d.version ?? 1})`).join(', ');
+        setDuplicateNotice(
+          `Identical content detected (SHA-256 match) for: ${dupNames}. Preserved existing embeddings without duplicate indexing.`
+        );
       }
       if (resp.successful.length > 0) {
-        setUploadSuccess(`Successfully processed and indexed ${resp.successful.length} document(s). Select an agent below to run analysis separately.`);
+        const updCount = resp.updated_versions?.length ?? 0;
+        const newCount = resp.successful.length - updCount;
+        const syncNote =
+          resp.analysis_refresh_status === 'refreshed'
+            ? 'AI agents & Project Health automatically refreshed.'
+            : resp.analysis_refresh_status === 'stale'
+            ? 'Knowledge base updated; run AI Project Analysis to refresh agent insights.'
+            : resp.analysis_refresh_status === 'partial' || resp.analysis_refresh_status === 'failed_preserved'
+            ? 'Knowledge base updated; previous successful agent outputs preserved where refresh encountered warnings.'
+            : 'Knowledge base updated.';
+        setUploadSuccess(
+          `Incremental update complete: ${newCount} new, ${updCount} updated version(s). ${syncNote}`
+        );
+        if (resp.refresh_warnings && resp.refresh_warnings.length > 0) {
+          setRefreshWarning(`Refresh warning (previous results preserved): ${resp.refresh_warnings.join(' | ')}`);
+        }
+        onRefresh();
+      } else if (resp.skipped_duplicates && resp.skipped_duplicates.length > 0) {
         onRefresh();
       }
     } catch (err: any) {
       setUploadError(err.message || 'Upload operation failed');
     } finally {
       setIsUploading(false);
+      setUploadStage(null);
+    }
+  };
+
+  const handleRetryDocument = async (docId: string, filename: string) => {
+    setRetryingDocId(docId);
+    setUploadError(null);
+    try {
+      const retried = await apiClient.retryDocument(docId, autoRefreshOnUpload);
+      if (retried.status === 'completed') {
+        setUploadSuccess(`Retry succeeded for "${filename}" (${retried.chunk_count} chunks indexed).`);
+      } else {
+        setUploadError(`Retry failed for "${filename}": ${retried.error_message || 'Processing failed'}`);
+      }
+      onRefresh();
+    } catch (err: any) {
+      setUploadError(`Retry failed for "${filename}": ${err.message}`);
+    } finally {
+      setRetryingDocId(null);
     }
   };
 
@@ -316,14 +372,33 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           </div>
           <div className="text-sm font-semibold text-slate-900">
             {isUploading
-              ? 'Ingesting, Chunking & Indexing...'
+              ? 'Processing Incremental Upload...'
               : isDragging
                 ? 'Drop files here to upload'
                 : 'Click to upload or drag and drop'}
           </div>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            Supports <span className="font-medium text-slate-700">PDF, DOCX, XLSX, CSV, TXT, MD, JSON</span> up to 25MB each.
-          </p>
+          {uploadStage ? (
+            <p className="text-xs font-mono text-blue-700 mt-1.5">{uploadStage}</p>
+          ) : (
+            <p className="text-xs text-slate-500 mt-1 max-w-lg mx-auto">
+              Add new meeting notes, sprint updates, or updated versions incrementally without losing prior indexed documents. Supports <span className="font-medium text-slate-700">PDF, DOCX, XLSX, CSV, TXT, MD, JSON</span> up to 25MB.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1 text-xs text-slate-600">
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoRefreshOnUpload}
+              onChange={(e) => setAutoRefreshOnUpload(e.target.checked)}
+              className="rounded border-slate-300 accent-blue-600 cursor-pointer"
+            />
+            <span className="font-medium text-slate-700">
+              Automatically refresh 4 AI agents, documentation &amp; Project Health after knowledge base update
+            </span>
+          </label>
+          <span className="text-slate-400">SHA-256 deduplication &amp; version tracking enabled</span>
         </div>
 
         {/* Status Alerts */}
@@ -334,6 +409,20 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               <span className="font-semibold">Document Processing Error:</span>
               <p className="leading-relaxed">{uploadError}</p>
             </div>
+          </div>
+        )}
+
+        {duplicateNotice && (
+          <div className="p-3.5 rounded-lg bg-indigo-50 border border-indigo-200 flex items-start gap-3 text-xs text-indigo-900">
+            <Info className="w-4 h-4 shrink-0 text-indigo-600 mt-0.5" />
+            <span>{duplicateNotice}</span>
+          </div>
+        )}
+
+        {refreshWarning && (
+          <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-900">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+            <span>{refreshWarning}</span>
           </div>
         )}
 
@@ -638,10 +727,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                 <tr>
                   <th className="py-3 px-5">Document</th>
                   <th className="py-3 px-5">Format</th>
+                  <th className="py-3 px-5">Version</th>
                   <th className="py-3 px-5">Size</th>
                   <th className="py-3 px-5">Pages / Rows</th>
-                  <th className="py-3 px-5">Words</th>
                   <th className="py-3 px-5">Chunks</th>
+                  <th className="py-3 px-5">Uploaded</th>
                   <th className="py-3 px-5">Status</th>
                   <th className="py-3 px-5 text-right">Actions</th>
                 </tr>
@@ -652,7 +742,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                     <td className="py-3.5 px-5 font-medium text-slate-900">
                       <div className="flex items-center gap-2.5">
                         {getFormatIcon(doc.file_type)}
-                        <span className="truncate max-w-[240px]" title={doc.filename}>
+                        <span className="truncate max-w-[220px]" title={doc.filename}>
                           {doc.filename}
                         </span>
                       </div>
@@ -662,14 +752,25 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                         {doc.file_type}
                       </span>
                     </td>
+                    <td className="py-3.5 px-5">
+                      <span className={`px-2 py-0.5 rounded font-mono text-xs font-semibold border ${
+                        (doc.version ?? 1) > 1
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}>
+                        v{doc.version ?? 1}{(doc.version ?? 1) > 1 ? ' Updated' : ''}
+                      </span>
+                    </td>
                     <td className="py-3.5 px-5 text-slate-600">{doc.file_size_readable}</td>
                     <td className="py-3.5 px-5 text-slate-600">{doc.page_count ?? 'N/A'}</td>
-                    <td className="py-3.5 px-5 text-slate-600">{doc.word_count.toLocaleString()}</td>
                     <td className="py-3.5 px-5 font-semibold text-slate-900">{doc.chunk_count}</td>
+                    <td className="py-3.5 px-5 text-xs text-slate-500 whitespace-nowrap">
+                      {new Date(doc.updated_at || doc.upload_timestamp).toLocaleString()}
+                    </td>
                     <td className="py-3.5 px-5">
                       {doc.status === 'completed' ? (
                         <span className="inline-flex items-center gap-1.5 text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md text-xs font-semibold border border-emerald-200">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Indexed
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {doc.processing_stage || 'Indexed'}
                         </span>
                       ) : doc.status === 'failed' ? (
                         <span
@@ -680,12 +781,23 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md text-xs font-semibold border border-amber-200">
-                          <Clock className="w-3.5 h-3.5 animate-spin" /> {doc.status}
+                          <Clock className="w-3.5 h-3.5 animate-spin" /> {doc.processing_stage || doc.status}
                         </span>
                       )}
                     </td>
                     <td className="py-3.5 px-5 text-right">
                       <div className="flex items-center justify-end gap-2">
+                        {doc.status === 'failed' && (
+                          <button
+                            onClick={() => handleRetryDocument(doc.id, doc.filename)}
+                            disabled={retryingDocId === doc.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer"
+                            title="Retry document extraction and indexing"
+                          >
+                            <RotateCcw className={`w-3.5 h-3.5 ${retryingDocId === doc.id ? 'animate-spin' : ''}`} />
+                            <span>Retry</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => loadDetails(doc.id)}
                           className="p-2 rounded-lg hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition"

@@ -17,9 +17,11 @@ import {
   ProjectWorkspaceSummary,
   ProjectHealthScore,
   CombinedAnalysisResponse,
+  DocumentationBundle,
   DocumentationSummary,
   PortfolioHealthSummary,
-  AgentMonitorStatus
+  AgentMonitorStatus,
+  PipelineStatusSummary
 } from './types';
 import { apiClient } from './api/client';
 
@@ -36,11 +38,17 @@ export const App: React.FC = () => {
   const [portfolioHealth, setPortfolioHealth] = useState<PortfolioHealthSummary | null>(null);
   const [analysis, setAnalysis] = useState<CombinedAnalysisResponse | null>(null);
   const [docSummary, setDocSummary] = useState<DocumentationSummary | null>(null);
+  const [docBundle, setDocBundle] = useState<DocumentationBundle | null>(null);
+  const [pipelineStatus, setPipelineStatus] = useState<PipelineStatusSummary | null>(null);
   const [agentsStatus, setAgentsStatus] = useState<AgentMonitorStatus[]>([]);
+  const [isDashboardLoading, setIsDashboardLoading] = useState<boolean>(false);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const refreshAllData = async (targetProjectId: string = activeProjectId) => {
+    setIsDashboardLoading(true);
+    setDashboardError(null);
     try {
       const [
         projectsRes,
@@ -52,7 +60,9 @@ export const App: React.FC = () => {
         portfolioRes,
         analysisRes,
         docSumRes,
+        docBundleRes,
         agentsMonRes,
+        pipelineRes,
       ] = await Promise.allSettled([
         apiClient.listProjects(),
         apiClient.listDocuments(targetProjectId),
@@ -63,7 +73,9 @@ export const App: React.FC = () => {
         apiClient.getPortfolioHealth(),
         apiClient.getAnalysisResults(targetProjectId),
         apiClient.getDocumentationSummary(targetProjectId),
+        apiClient.getDocumentationBundle(targetProjectId),
         apiClient.getAgentsMonitorStatus(targetProjectId),
+        apiClient.getPipelineStatus(targetProjectId),
       ]);
 
       if (projectsRes.status === 'fulfilled') setProjects(projectsRes.value);
@@ -75,9 +87,18 @@ export const App: React.FC = () => {
       if (portfolioRes.status === 'fulfilled') setPortfolioHealth(portfolioRes.value);
       if (analysisRes.status === 'fulfilled') setAnalysis(analysisRes.value);
       if (docSumRes.status === 'fulfilled') setDocSummary(docSumRes.value);
+      if (docBundleRes.status === 'fulfilled') setDocBundle(docBundleRes.value);
       if (agentsMonRes.status === 'fulfilled') setAgentsStatus(agentsMonRes.value.agents);
-    } catch (err) {
+      if (pipelineRes.status === 'fulfilled') setPipelineStatus(pipelineRes.value);
+
+      if (docsRes.status === 'rejected' && healthRes.status === 'rejected') {
+        setDashboardError('Unable to reach backend API server. Verify FastAPI is running on port 8000.');
+      }
+    } catch (err: any) {
       console.error('Error refreshing platform data:', err);
+      setDashboardError(err?.message || 'Failed to load workspace intelligence.');
+    } finally {
+      setIsDashboardLoading(false);
     }
   };
 
@@ -148,7 +169,12 @@ export const App: React.FC = () => {
               health={projectHealth}
               analysis={analysis}
               docSummary={docSummary}
+              docBundle={docBundle}
+              pipelineStatus={pipelineStatus}
               agentsStatus={agentsStatus}
+              isLoading={isDashboardLoading}
+              error={dashboardError}
+              onRefresh={() => refreshAllData(activeProjectId)}
               onNavigate={navigateTo}
               onSelectDocument={handleSelectDocFromDashboard}
             />
@@ -187,7 +213,19 @@ export const App: React.FC = () => {
           {activeTab === 'health' && (
             <ProjectHealthView
               projectId={activeProjectId}
-              onHealthUpdated={(h) => setProjectHealth(h)}
+              onHealthUpdated={async (h) => {
+                setProjectHealth(h);
+                try {
+                  const [projectsRes, portfolioRes] = await Promise.all([
+                    apiClient.listProjects(),
+                    apiClient.getPortfolioHealth(),
+                  ]);
+                  setProjects(projectsRes);
+                  setPortfolioHealth(portfolioRes);
+                } catch {
+                  // Ignore background summary sync failure
+                }
+              }}
             />
           )}
 

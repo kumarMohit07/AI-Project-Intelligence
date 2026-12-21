@@ -1,0 +1,20 @@
+NOVA LOGISTICS PORTAL — PROJECT CHARTER & REQUIREMENTS (BASELINE)
+
+1. Project Objective
+Build the Nova Logistics Portal to streamline regional shipment scheduling, carrier tracking, and invoice reconciliation for operations teams.
+
+2. Scope & Deliverables
+- Included in Scope: User authentication via SSO, automated carrier dispatch tracking, CSV invoice reconciliation, and delivery status notifications.
+- Excluded from Scope: International customs clearance and SAP ERP ledger write-back (deferred to Phase 2).
+- Deliverable D1: SSO Authentication Gateway (Owner: Priya Nair)
+- Deliverable D2: Dispatch Tracking Dashboard (Owner: Rohan Mehta)
+- Deliverable D3: Automated Invoice Reconciliation Service (Owner: Ananya Kapoor)
+
+3. Milestones
+- Milestone M1: Requirements & Architecture Sign-off — Target: 2027-03-05 — Status: Completed
+- Milestone M2: Core Dispatch & SSO Integration — Target: 2027-03-20 — Status: In Progress
+- Milestone M3: End-to-End QA & Pilot Rollout — Target: 2027-04-02 — Status: Pending
+
+4. Documented Risks & Blockers (Baseline)
+- Blocker BLK-01: Carrier webhook sandbox credentials pending from logistics partner (High Severity).
+- Risk RISK-01: Missing automated retry queue could drop carrier status webhooks during peak dispatch windows.

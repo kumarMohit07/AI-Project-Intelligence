@@ -21,7 +21,8 @@ import {
   PortfolioHealthSummary,
   AssistantChatResponse,
   AssistantMessageRecord,
-  AgentMonitorStatus
+  AgentMonitorStatus,
+  PipelineStatusSummary
 } from '../types';
 
 export const getApiBase = (): string => {
@@ -97,10 +98,15 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
 
 export const apiClient = {
   // Documents
-  async uploadDocuments(files: File[], projectId: string = 'default'): Promise<DocumentUploadResponse> {
+  async uploadDocuments(
+    files: File[],
+    projectId: string = 'default',
+    autoRefresh: boolean = true
+  ): Promise<DocumentUploadResponse> {
     const formData = new FormData();
     files.forEach((file) => formData.append('files', file));
     formData.append('project_id', projectId);
+    formData.append('auto_refresh', String(autoRefresh));
 
     const res = await apiFetch('/documents/upload', {
       method: 'POST',
@@ -125,9 +131,26 @@ export const apiClient = {
     return res.json();
   },
 
-  async listDocuments(projectId?: string): Promise<DocumentMetadata[]> {
-    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
-    const res = await apiFetch(`/documents${query}`);
+  async retryDocument(docId: string, autoRefresh: boolean = true): Promise<DocumentMetadata> {
+    const formData = new FormData();
+    formData.append('auto_refresh', String(autoRefresh));
+    const res = await apiFetch(`/documents/${encodeURIComponent(docId)}/retry`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Retry failed' }));
+      throw new Error(err.detail || 'Retry failed');
+    }
+    return res.json();
+  },
+
+  async listDocuments(projectId?: string, includeArchived: boolean = false): Promise<DocumentMetadata[]> {
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    if (includeArchived) params.set('include_archived', 'true');
+    const qs = params.toString();
+    const res = await apiFetch(`/documents${qs ? `?${qs}` : ''}`);
     if (!res.ok) throw new Error('Failed to fetch documents list');
     return res.json();
   },
@@ -488,10 +511,16 @@ export const apiClient = {
     if (!res.ok) throw new Error('Failed to clear assistant history');
   },
 
-  // Milestone 3: Agent Monitoring & Triggering
+  // Milestone 3 & 4: Agent Monitoring & Pipeline Freshness
   async getAgentsMonitorStatus(projectId: string = 'default'): Promise<{ project_id: string; agents: AgentMonitorStatus[] }> {
     const res = await apiFetch(`/agents/status?project_id=${encodeURIComponent(projectId)}`);
     if (!res.ok) throw new Error('Failed to fetch agent monitor status');
+    return res.json();
+  },
+
+  async getPipelineStatus(projectId: string = 'default'): Promise<PipelineStatusSummary> {
+    const res = await apiFetch(`/agents/status/${encodeURIComponent(projectId)}`);
+    if (!res.ok) throw new Error('Failed to fetch pipeline status');
     return res.json();
   },
 

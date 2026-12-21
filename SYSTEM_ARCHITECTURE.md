@@ -1,23 +1,22 @@
-# System Architecture Documentation (v3.0)
+# System Architecture Documentation (v4.0)
 
 ## 1. High-Level System Architecture
 
 ```mermaid
 flowchart TB
     subgraph Client["React 19 + TypeScript + Tailwind UI"]
-        UI1["Executive Overview Dashboard"]
-        UI2["Workspaces & Documents"]
-        UI3["Scope, Risks & Blockers"]
-        UI4["Documentation Center (CRUD & Export)"]
-        UI5["Project Health & Trends"]
-        UI6["Intelligence Assistant (RAG Chat)"]
-        UI7["Agent Management & Telemetry"]
+        UI1["Executive Overview (Insights & Risk Dashboard)"]
+        UI2["Workspaces & Incremental Documents"]
+        UI3["AI Project Analysis (4-Agent & Docs Tabs)"]
+        UI4["Project Health (Radar & Trend Graphs)"]
+        UI5["Intelligence Assistant (RAG Chat)"]
+        UI6["Agent Management & Settings"]
     end
 
     subgraph API["FastAPI REST API Layer (/api)"]
-        R_DOC["/documents"]
+        R_DOC["/documents (Incremental Upload, Retry, Versioning)"]
         R_RAG["/rag"]
-        R_AG["/agents"]
+        R_AG["/agents (4 Agents & Stale Status)"]
         R_PROJ["/projects & /health"]
         R_DOCS["/documentation"]
         R_CHAT["/assistant"]
@@ -28,13 +27,13 @@ flowchart TB
         DOC_SVC["Documentation Service (CSV / PDF Export)"]
         HLTH_SVC["Project Health Scoring Module"]
         CHAT_SVC["Conversational RAG Service"]
-        DM["Document Manager (SHA-256 & Chunking)"]
+        DM["Document Manager (SHA-256 Dedup, Versioning, Rollback)"]
         VS["ChromaDB Vector Store (384-d Cosine, ONNX MiniLM)"]
         LLM["LLM Service (Gemini / OpenAI / Ollama / Local)"]
     end
 
     subgraph Storage["Persistent Storage (data/)"]
-        S1["uploads/ & metadata/"]
+        S1["uploads/ & metadata/ (+ kb_state & versions)"]
         S2["chroma_db/"]
         S3["projects/ & agent_results/"]
         S4["documentation/ & health/"]
@@ -43,6 +42,7 @@ flowchart TB
 
     Client --> API
     R_DOC --> DM --> VS
+    R_DOC -. "auto_refresh=true" .-> ORCH
     R_RAG --> CHAT_SVC
     R_AG --> ORCH
     R_PROJ --> HLTH_SVC
@@ -108,4 +108,25 @@ flowchart TD
     CTX --> GEN["Response Generation\n(LLM or Deterministic QA Synthesizer)"]
     GEN --> OUT["Structured Markdown Output\n(Factual Findings + AI Recommendations + Evidence Cards)"]
     OUT --> HIST["Save to Workspace Chat History"]
+```
+
+---
+
+## 4. Incremental Document Upload & Dashboard Data Flow (Milestone 4)
+
+```mermaid
+flowchart TD
+    UP["Upload File into Active Workspace"] --> VAL["Validate Extension, Size & Non-Empty"]
+    VAL --> HASH["SHA-256 Content Hash Check"]
+    HASH -- "Identical Hash Active" --> SKIP["Skip Re-Embedding\nPreserve Existing Vectors & Chunks"]
+    HASH -- "Same Filename, New Hash" --> VER["Create Next Version (v+1)\nExtract -> Chunk -> Index New Vectors"]
+    HASH -- "New File" --> NEW["Extract -> Chunk -> Index New Vectors"]
+    VER -- "Failure" --> RB["Rollback New Vectors\nKeep Previous Version Active (Retryable)"]
+    VER -- "Success" --> ARC["Archive Old Version Metadata\nPurge Only Old Version Vectors"]
+    NEW --> KB["Record kb_last_updated_at"]
+    ARC --> KB
+    KB --> REF{"auto_refresh enabled?"}
+    REF -- "Yes" --> ORCH["Refresh 4 Agents & Health\n(Preserve Prior Output on Agent Error)"]
+    REF -- "No" --> STALE["Flag is_stale=true in Status Banner"]
+    ORCH --> DASH["Executive Overview Dashboard\n(Health + Risks + Deduplicated Actions + Scope)"]
 ```
